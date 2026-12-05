@@ -1,0 +1,62 @@
+# CipherChat – Deployment Guide
+
+Date: 2026-12-05
+
+## 1. Prerequisites
+- Node.js 20+ and npm
+- MongoDB 6+ / 7+
+- A MongoDB deployment reachable by the server (for example, MongoDB Atlas)
+
+## 2. Environment Variables (`server/src/config.ts`)
+
+| Variable | Default | Production Requirement |
+|---|---|---|
+| `PORT` | `4000` | Server HTTP/Socket.IO listening port |
+| `NODE_ENV` | `development` | Set to `production` |
+| `MONGODB_URI` | `mongodb://127.0.0.1:27017/cipherchat` | Authenticated MongoDB connection URI (TLS recommended) |
+| `JWT_SECRET` | dev fallback | **Required `>= 32` characters** in production (enforced on startup) |
+| `CLIENT_ORIGIN` | `http://localhost:5173` | Exact public frontend origin, without a trailing slash |
+| `GIPHY_API_KEY` | `""` | Optional API key for GIF search/trending |
+| `TENOR_API_KEY` | `""` | Optional Tenor API key if `GIPHY_API_KEY` is unset |
+| `MAX_UPLOAD_MB` | `15` | Max upload size in MB (`1`–`50`) |
+| `UPLOAD_DIR` | `uploads` | Filesystem directory for uploaded attachments |
+
+### Client Build Environment Variables (`client/src/lib/api.ts`)
+- `VITE_API_URL` (defaults to `http://localhost:4000/api`)
+- `VITE_SOCKET_URL` (defaults to `http://localhost:4000`)
+
+## 3. Deploy the frontend to Vercel
+
+The root `vercel.json` configures the repository as a Vite static site. Import the repository in Vercel and keep the project root at the repository root. Set these build environment variables:
+
+- `VITE_API_URL=https://<render-service>.onrender.com/api`
+- `VITE_SOCKET_URL=https://<render-service>.onrender.com`
+
+Replace the example host with the Render service URL. For production sign-in, use custom frontend and API domains under the same registered domain (for example, `chat.example.com` and `api.example.com`). The auth cookie is `SameSite=Lax`; the default `vercel.app` and `onrender.com` domains are cross-site and may prevent the browser from sending it.
+
+## 4. Deploy the backend to Render
+
+The root `render.yaml` defines the backend service and health check. Create a Blueprint from the repository, then set:
+
+- `MONGODB_URI` to the authenticated MongoDB connection string. Restrict its network access to the Render service where possible.
+- `CLIENT_ORIGIN` to the exact public frontend origin, for example `https://chat.example.com`.
+
+The Blueprint generates `JWT_SECRET` and sets `NODE_ENV=production`. Render supplies `PORT`. The server allows one exact `CLIENT_ORIGIN`; preview URLs need their own matching backend configuration.
+
+The application stores uploaded attachments on disk. Render's default filesystem is ephemeral, so attachments can be lost when the service restarts or redeploys. For persistent attachments, attach a persistent disk and set `UPLOAD_DIR` to a directory on its mount path, or configure persistent object storage.
+
+## 5. Build & Start Commands
+```bash
+npm install
+npm run build
+```
+The compiled Express + Socket.IO backend is started by the Render Blueprint with:
+```bash
+npm --workspace server run start
+```
+The Vercel build outputs the client to `client/dist/`. Both providers terminate TLS, which is required for production `Secure`, `httpOnly` session cookies.
+
+## 6. Health & Pre-Demo Checklist
+- `GET /api/health` returns `200 { ok: true, service: "cipherchat-server" }`.
+- Ensure the configured `UPLOAD_DIR` exists and is writable if using persistent attachment storage.
+- Configure firewall rules so only HTTP/HTTPS reaches the proxy and MongoDB is not exposed publicly.

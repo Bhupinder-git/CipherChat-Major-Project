@@ -1,0 +1,426 @@
+import {
+  SOCKET_EVENTS,
+  type CallAckResponse,
+  type CallParticipantProfile,
+  type CallRecord,
+  type CallStatus,
+  type ClientToServerEvents,
+  type ServerToClientEvents,
+} from "@cipherchat-calling/shared";
+import type { Namespace, Server, Socket } from "socket.io";
+import { z } from "zod";
+import { env } from "../config/env.js";
+import { SocketRateLimiter } from "../middleware/rateLimiter.js";
+import { CallService, CallServiceError } from "../services/callService.js";
+import type { CallingAuthAdapter } from "../types/auth.js";
+
+const uuidSchema = z.string().uuid();
+
+const initiateSchema = z.object({
+  receiverId: z.string().trim().min(1).max(128),
+  callType: z.enum(["AUDIO", "VIDEO"]),
+  clientRequestId: z.string().max(128).optional(),
+});
+
+const callIdOnlySchema = z.object({
+  callId: uuidSchema,
+});
+
+const endCallSchema = z.object({
+  callId: uuidSchema,
+  reason: z.enum(["completed", "rejected", "busy", "missed", "timeout", "cancelled", "disconnect", "error"]).optional(),
+});
+
+const offerAnswerSchema = z.object({
+  callId: uuidSchema,
+  targetUserId: z.string().trim().min(1).max(128),
+  sdp: z.object({
+    type: z.enum(["offer", "answer", "pranswer", "rollback"]),
+    sdp: z.string().max(250_000).optional(),
+  }),
+  iceRestart: z.boolean().optional(),
+});
+
+const iceCandidateSchema = z.object({
+  callId: uuidSchema,
+  targetUserId: z.string().trim().min(1).max(128),
+  candidate: z.object({
+    candidate: z.string().max(4096),
+    sdpMid: z.string().max(128).nullable().optional(),
+    sdpMLineIndex: z.number().int().min(0).max(64).nullable().optional(),
+    usernameFragment: z.string().max(256).nullable().optional(),
+  }),
+});
+
+const mediaStateSchema = z.object({
+  callId: uuidSchema,
+  micMuted: z.boolean(),
+  cameraEnabled: z.boolean(),
+});
+
+type TypedIO = Server<ClientToServerEvents, ServerToClientEvents> | Namespace<ClientToServerEvents, ServerToClientEvents>;
+type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
+
+/**
+ * Registers Socket.IO authentication, presence, and authoritative WebRTC call signalling.
+ * Can be attached to a dedicated Socket.IO root server OR any host namespace (e.g. io.of("/calling")).
+ */
+export function attachCallSignaling(deps: {
+  ioTarget: TypedIO;
+  authAdapter: CallingAuthAdapter;
+  callService: CallService;
+}) {
+  const { ioTarget, authAdapter, callService } = deps;
+  const userSockets = new Map<string, Set<string>>();
+  const initiateLimiter = new SocketRateLimiter(env.CALL_INITIATE_RATE_MAX, 60_000);
+
+  const emitToCallParticipants = <E extends keyof ServerToClientEvents>(
+    call: CallRecord,
+    event: E,
+    payload: Parameters<ServerToClientEvents[E]>[0]
+  ) => {
+    (ioTarget.to(`user:${call.callerId}`).to(`user:${call.receiverId}`) as any).emit(event, payload);
+  };
+
+  callService.setCallbacks({
+    onCallTimeout: (call) => {
+      emitToCallParticipants(call, SOCKET_EVENTS.CALL_TIMEOUT, { callId: call.callId, call });
+      emitToCallParticipants(call, SOCKET_EVENTS.CALL_STATE, {
+        callId: call.callId,
+        status: call.status,
+        previousStatus: "RINGING",
+        call,
+        timestamp: new Date().toISOString(),
+      });
+    },
+    onCallStateChanged: (call, previousStatus) => {
+      emitToCallParticipants(call, SOCKET_EVENTS.CALL_STATE, {
+        callId: call.callId,
+        status: call.status,
+        previousStatus,
+        call,
+        timestamp: new Date().toISOString(),
+      });
+    },
+    onCallDisconnectTimeout: (call, disconnectedUserId) => {
+      emitToCallParticipants(call, SOCKET_EVENTS.CALL_END, {
+        callId: call.callId,
+        endedBy: disconnectedUserId,
+        reason: "disconnect",
+        call,
+      });
+      emitToCallParticipants(call, SOCKET_EVENTS.CALL_STATE, {
+        callId: call.callId,
+        status: call.status,
+        call,
+        timestamp: new Date().toISOString(),
+      });
+    },
+  });
+
+  ioTarget.use(async (socket, next) => {
+    try {
+      const authToken =
+        typeof socket.handshake.auth?.token === "string"
+          ? socket.handshake.auth.token
+          : typeof socket.handshake.headers.authorization === "string" &&
+            socket.handshake.headers.authorization.toLowerCase().startsWith("bearer ")
+          ? socket.handshake.headers.authorization.slice(7).trim()
+          : undefined;
+
+      const user = await authAdapter.verifySocketHandshake({
+        token: authToken,
+        cookieHeader: socket.handshake.headers.cookie,
+      });
+
+      if (!user) return next(new Error("Authentication required"));
+      socket.data.user = user;
+      next();
+    } catch {
+      next(new Error("Authentication failed"));
+    }
+  });
+
+  const handleErrorAck = (ack: ((res: CallAckResponse) => void) | undefined, err: unknown) => {
+    if (!ack) return;
+    if (err instanceof CallServiceError) {
+      ack({ ok: false, error: err.message, code: err.code, call: err.call });
+      return;
+    }
+    if (err instanceof z.ZodError) {
+      ack({ ok: false, error: "Invalid signalling payload", code: "VALIDATION_ERROR" });
+      return;
+    }
+    ack({ ok: false, error: "Signalling error occurred", code: "INVALID_STATE" });
+  };
+
+  ioTarget.on("connection", async (socket: TypedSocket) => {
+    const user = socket.data.user as CallParticipantProfile;
+    const uid = user.id;
+    socket.join(`user:${uid}`);
+
+    const set = userSockets.get(uid) ?? new Set<string>();
+    const wasOffline = set.size === 0;
+    set.add(socket.id);
+    userSockets.set(uid, set);
+
+    socket.emit(SOCKET_EVENTS.PRESENCE_LIST, { onlineUserIds: Array.from(userSockets.keys()) });
+    if (wasOffline) {
+      socket.broadcast.emit(SOCKET_EVENTS.PRESENCE_UPDATE, { userId: uid, online: true });
+    }
+
+    const active = await callService.handleParticipantReconnected(uid).catch(() => null);
+    if (active) {
+      socket.emit(SOCKET_EVENTS.CALL_STATE, {
+        callId: active.callId,
+        status: active.status,
+        call: active,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    socket.on(SOCKET_EVENTS.CALL_INITIATE, async (rawPayload, ack) => {
+      try {
+        if (!initiateLimiter.allow(uid)) {
+          ack?.({ ok: false, error: "Too many call attempts. Please wait a moment.", code: "RATE_LIMITED" });
+          return;
+        }
+        const payload = initiateSchema.parse(rawPayload);
+        const result = await callService.initiateCall({
+          caller: user,
+          receiverId: payload.receiverId,
+          callType: payload.callType,
+          clientRequestId: payload.clientRequestId,
+        });
+
+        ack?.({ ok: true, call: result.call });
+
+        (ioTarget.to(`user:${payload.receiverId}`) as any).emit(SOCKET_EVENTS.CALL_INCOMING, {
+          call: result.call,
+          caller: result.caller,
+        });
+        emitToCallParticipants(result.call, SOCKET_EVENTS.CALL_STATE, {
+          callId: result.call.callId,
+          status: result.call.status,
+          previousStatus: "INITIATING",
+          call: result.call,
+          timestamp: new Date().toISOString(),
+        });
+      } catch (err) {
+        if (err instanceof CallServiceError && err.code === "BUSY" && err.call) {
+          socket.emit(SOCKET_EVENTS.CALL_BUSY, {
+            callId: err.call.callId,
+            receiverId: err.call.receiverId,
+            call: err.call,
+          });
+        }
+        handleErrorAck(ack, err);
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_ACCEPT, async (rawPayload, ack) => {
+      try {
+        const { callId } = callIdOnlySchema.parse(rawPayload);
+        const { call, previousStatus } = await callService.acceptCall(callId, uid);
+        ack?.({ ok: true, call });
+
+        emitToCallParticipants(call, SOCKET_EVENTS.CALL_ACCEPT, {
+          callId: call.callId,
+          acceptedBy: uid,
+          call,
+        });
+        emitToCallParticipants(call, SOCKET_EVENTS.CALL_STATE, {
+          callId: call.callId,
+          status: call.status,
+          previousStatus,
+          call,
+          timestamp: new Date().toISOString(),
+        });
+      } catch (err) {
+        handleErrorAck(ack, err);
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_REJECT, async (rawPayload, ack) => {
+      try {
+        const { callId } = callIdOnlySchema.parse(rawPayload);
+        const { call, previousStatus } = await callService.rejectCall(callId, uid);
+        ack?.({ ok: true, call });
+
+        emitToCallParticipants(call, SOCKET_EVENTS.CALL_REJECT, {
+          callId: call.callId,
+          rejectedBy: uid,
+          call,
+        });
+        emitToCallParticipants(call, SOCKET_EVENTS.CALL_STATE, {
+          callId: call.callId,
+          status: call.status,
+          previousStatus,
+          call,
+          timestamp: new Date().toISOString(),
+        });
+      } catch (err) {
+        handleErrorAck(ack, err);
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_CANCEL, async (rawPayload, ack) => {
+      try {
+        const { callId } = callIdOnlySchema.parse(rawPayload);
+        const { call, previousStatus } = await callService.cancelCall(callId, uid);
+        ack?.({ ok: true, call });
+
+        emitToCallParticipants(call, SOCKET_EVENTS.CALL_CANCEL, {
+          callId: call.callId,
+          cancelledBy: uid,
+          call,
+        });
+        emitToCallParticipants(call, SOCKET_EVENTS.CALL_STATE, {
+          callId: call.callId,
+          status: call.status,
+          previousStatus,
+          call,
+          timestamp: new Date().toISOString(),
+        });
+      } catch (err) {
+        handleErrorAck(ack, err);
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_END, async (rawPayload, ack) => {
+      try {
+        const payload = endCallSchema.parse(rawPayload);
+        const { call, previousStatus } = await callService.endCall(
+          payload.callId,
+          uid,
+          payload.reason ?? "completed"
+        );
+        ack?.({ ok: true, call });
+
+        emitToCallParticipants(call, SOCKET_EVENTS.CALL_END, {
+          callId: call.callId,
+          endedBy: uid,
+          reason: call.endReason ?? "completed",
+          call,
+        });
+        emitToCallParticipants(call, SOCKET_EVENTS.CALL_STATE, {
+          callId: call.callId,
+          status: call.status,
+          previousStatus,
+          call,
+          timestamp: new Date().toISOString(),
+        });
+      } catch (err) {
+        handleErrorAck(ack, err);
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_OFFER, async (rawPayload, ack) => {
+      try {
+        const payload = offerAnswerSchema.parse(rawPayload);
+        await callService.validateSignalingParticipant({
+          callId: payload.callId,
+          senderId: uid,
+          targetUserId: payload.targetUserId,
+        });
+        (ioTarget.to(`user:${payload.targetUserId}`) as any).emit(SOCKET_EVENTS.CALL_OFFER, {
+          callId: payload.callId,
+          fromUserId: uid,
+          sdp: payload.sdp,
+          iceRestart: payload.iceRestart,
+        });
+        ack?.({ ok: true });
+      } catch (err) {
+        handleErrorAck(ack, err);
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_ANSWER, async (rawPayload, ack) => {
+      try {
+        const payload = offerAnswerSchema.parse(rawPayload);
+        await callService.validateSignalingParticipant({
+          callId: payload.callId,
+          senderId: uid,
+          targetUserId: payload.targetUserId,
+        });
+        (ioTarget.to(`user:${payload.targetUserId}`) as any).emit(SOCKET_EVENTS.CALL_ANSWER, {
+          callId: payload.callId,
+          fromUserId: uid,
+          sdp: payload.sdp,
+        });
+        ack?.({ ok: true });
+      } catch (err) {
+        handleErrorAck(ack, err);
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_ICE_CANDIDATE, async (rawPayload, ack) => {
+      try {
+        const payload = iceCandidateSchema.parse(rawPayload);
+        await callService.validateSignalingParticipant({
+          callId: payload.callId,
+          senderId: uid,
+          targetUserId: payload.targetUserId,
+        });
+        (ioTarget.to(`user:${payload.targetUserId}`) as any).emit(SOCKET_EVENTS.CALL_ICE_CANDIDATE, {
+          callId: payload.callId,
+          fromUserId: uid,
+          candidate: payload.candidate,
+        });
+        ack?.({ ok: true });
+      } catch (err) {
+        handleErrorAck(ack, err);
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_CONNECTED, async (rawPayload, ack) => {
+      try {
+        const { callId } = callIdOnlySchema.parse(rawPayload);
+        const res = await callService.markConnected(callId, uid);
+        ack?.({ ok: true, call: res?.call });
+        if (res && res.previousStatus !== ("CONNECTED" as CallStatus)) {
+          emitToCallParticipants(res.call, SOCKET_EVENTS.CALL_STATE, {
+            callId: res.call.callId,
+            status: res.call.status,
+            previousStatus: res.previousStatus,
+            call: res.call,
+            timestamp: new Date().toISOString(),
+          });
+        }
+      } catch (err) {
+        handleErrorAck(ack, err);
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_MEDIA_STATE, async (rawPayload) => {
+      try {
+        const payload = mediaStateSchema.parse(rawPayload);
+        const active = await callService.getCallById(payload.callId);
+        if (!active || (active.callerId !== uid && active.receiverId !== uid)) return;
+        const peerId = active.callerId === uid ? active.receiverId : active.callerId;
+        (ioTarget.to(`user:${peerId}`) as any).emit(SOCKET_EVENTS.CALL_MEDIA_STATE, {
+          callId: payload.callId,
+          userId: uid,
+          micMuted: payload.micMuted,
+          cameraEnabled: payload.cameraEnabled,
+        });
+      } catch {
+        // Ignore malformed media telemetry frames
+      }
+    });
+
+    socket.on("disconnect", () => {
+      const current = userSockets.get(uid);
+      if (current) {
+        current.delete(socket.id);
+        if (current.size === 0) {
+          userSockets.delete(uid);
+          socket.broadcast.emit(SOCKET_EVENTS.PRESENCE_UPDATE, { userId: uid, online: false });
+          void callService.handleParticipantDisconnected(uid).catch(() => {});
+        }
+      }
+    });
+  });
+
+  return { userSockets };
+}

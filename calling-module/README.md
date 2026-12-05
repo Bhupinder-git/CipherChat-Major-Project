@@ -1,0 +1,36 @@
+# CipherChat Audio & Video Calling Module (Standalone)
+
+Self-contained WebRTC + Socket.IO + Express + MongoDB + React/TypeScript calling application and reusable integration module built for future integration into **CipherChat** without modifying CipherChat's codebase.
+
+## Features
+- **One-to-One Audio & Video Calls**: Real peer-to-peer WebRTC media (`getUserMedia`, `RTCPeerConnection`), STUN/TURN configuration, incoming/outgoing/active/ended/history screens.
+- **Authoritative Call State Machine**: 14-state server-validated FSM (`IDLE`, `INITIATING`, `RINGING`, `INCOMING`, `ACCEPTING`, `CONNECTING`, `CONNECTED`, `RECONNECTING`, `REJECTED`, `BUSY`, `MISSED`, `CANCELLED`, `ENDED`, `FAILED`).
+- **Media & Call Controls**: Microphone mute/unmute, camera enable/disable, live mic & camera device switching (`replaceTrack`), movable PiP local self-view, fullscreen mode, connection quality stats, and live duration timer.
+- **Resilience & Signalling Guards**: Pre-`setRemoteDescription` ICE candidate buffering, automatic `iceRestart` recovery, socket disconnect grace period (`CALL_RECONNECT_GRACE_MS`), ring timeout (`CALL_RING_TIMEOUT_MS` -> `MISSED`), idempotent initiation (`clientRequestId`), and per-user initiation rate limiting.
+- **Host Integration Ready**: Backend `CallingAuthAdapter` and frontend `<CallingProvider authAdapter={...}>` exposing `startAudioCall(user)` and `startVideoCall(user)`.
+
+## Quick Start (Standalone Mode)
+```bash
+cd calling-module
+cp .env.example .env
+npm install
+npm run dev
+```
+- **Frontend UI**: `http://localhost:5174`
+- **Backend Server**: `http://localhost:4100`
+- **Pre-seeded Demo Accounts**:
+  - `alice@calling.test` / `DemoPass123!`
+  - `bob@calling.test` / `DemoPass123!`
+  - `charlie@calling.test` / `DemoPass123!`
+
+Open two browser windows (or an incognito window), sign in as Alice and Bob, and test audio/video calls immediately.
+
+## Workspace Scripts
+- `npm run dev` — Runs server (`tsx watch`) and Vite client (`:5174`) concurrently
+- `npm run build` — Compiles `@cipherchat-calling/shared`, `@cipherchat-calling/server`, and `@cipherchat-calling/client`
+- `npm run typecheck` — Strict TypeScript check across all three packages
+- `npm run test` — Runs unit and integration tests (`shared`, `server`, `client`)
+- `npm run test:e2e` — Runs Playwright two-user real WebRTC E2E verification
+
+## Documentation
+See `docs/` for architecture, WebRTC flow, Socket.IO contract, REST API reference, database schema, security model, environment & TURN setup, deployment guide, known limitations, test reports, and the step-by-step [CipherChat Integration Guide](./docs/cipherchat-integration-guide.md).
