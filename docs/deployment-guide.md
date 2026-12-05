@@ -27,7 +27,7 @@ Date: 2026-12-05
 
 ## 3. Deploy the frontend to Vercel
 
-The root `vercel.json` configures the repository as a Vite static site. Import the repository in Vercel and keep the project root at the repository root. Set these build environment variables:
+The root `vercel.json` configures the client build. Import the repository in Vercel and set the project root directory to `client`; the Vercel build script builds the shared workspace before the client. Set these build environment variables:
 
 - `VITE_API_URL=https://<render-service>.onrender.com/api`
 - `VITE_SOCKET_URL=https://<render-service>.onrender.com`
