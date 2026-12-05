@@ -22,6 +22,13 @@ const httpServer = http.createServer(app);
 
 app.use(helmet());
 app.use(cors({ origin: config.CLIENT_ORIGIN, credentials: true }));
+app.use((req, res, next) => {
+  const origin = req.get("origin");
+  if (origin && ["POST", "PUT", "PATCH", "DELETE"].includes(req.method) && origin !== config.CLIENT_ORIGIN) {
+    return res.status(403).json({ error: "Cross-origin request rejected" });
+  }
+  next();
+});
 app.use(express.json({ limit: "64kb" }));
 app.use(cookieParser());
 
@@ -31,7 +38,13 @@ const authLimiter = rateLimit({
   standardHeaders: true,
 });
 
-const io = new Server(httpServer, { cors: { origin: config.CLIENT_ORIGIN, credentials: true } });
+const io = new Server(httpServer, {
+  cors: { origin: config.CLIENT_ORIGIN, credentials: true },
+  allowRequest: (req, callback) => {
+    const origin = req.headers.origin;
+    callback(null, !origin || origin === config.CLIENT_ORIGIN);
+  },
+});
 
 // Multi-session presence tracker: userId -> Set<socketId>
 const onlineUsers = new Map<string, Set<string>>();

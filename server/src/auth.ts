@@ -15,7 +15,7 @@ const tokenFor = (id: string, tokenVersion = 0, sessionId?: string) =>
 export const setAuthCookie = (res: Response, id: string, tokenVersion = 0, sessionId?: string) =>
   res.cookie("cipherchat_token", tokenFor(id, tokenVersion, sessionId), {
     httpOnly: true,
-    sameSite: "lax",
+    sameSite: config.NODE_ENV === "production" ? "none" : "lax",
     secure: config.NODE_ENV === "production",
     maxAge: 7 * 86400000,
     path: "/",

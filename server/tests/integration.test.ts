@@ -51,6 +51,25 @@ describe("CipherChat full-stack backend & Socket.IO integration", () => {
     });
   });
 
+  it("rejects cross-origin API mutations and Socket.IO handshakes", async () => {
+    const response = await request(app)
+      .post("/api/auth/login")
+      .set("Origin", "https://attacker.example")
+      .send({});
+    expect(response.status).toBe(403);
+
+    const socket = clientIo(baseUrl, {
+      transports: ["websocket"],
+      extraHeaders: { origin: "https://attacker.example" },
+      reconnection: false,
+    });
+    try {
+      await expect(waitForEvent(socket, "connect_error", 2000)).resolves.toBeDefined();
+    } finally {
+      socket.close();
+    }
+  });
+
   afterAll(async () => {
     if (createdUserIds.length) {
       const convos = await ConversationModel.find({ participants: { $in: createdUserIds } }).select("_id").lean();

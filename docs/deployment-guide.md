@@ -32,7 +32,7 @@ The root `vercel.json` configures the client build. Import the repository in Ver
 - `VITE_API_URL=https://<render-service>.onrender.com/api`
 - `VITE_SOCKET_URL=https://<render-service>.onrender.com`
 
-Replace the example host with the Render service URL. For production sign-in, use custom frontend and API domains under the same registered domain (for example, `chat.example.com` and `api.example.com`). The auth cookie is `SameSite=Lax`; the default `vercel.app` and `onrender.com` domains are cross-site and may prevent the browser from sending it.
+Replace the example host with the Render service URL. Production auth cookies use `SameSite=None; Secure` to work across Vercel and Render, and state-changing HTTP and Socket.IO requests are restricted to the configured frontend origin. Browser privacy settings may still block third-party cookies; custom frontend and API domains under the same registered domain (for example, `chat.example.com` and `api.example.com`) are recommended for reliable sign-in.
 
 ## 4. Deploy the backend to Render
 
