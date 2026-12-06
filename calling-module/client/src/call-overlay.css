@@ -1,38 +1,214 @@
+:root {
+  color-scheme: dark;
+}
+
 .glass-panel {
-  background: rgba(17, 22, 48, 0.72);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  box-shadow: 0 24px 60px rgba(3, 5, 16, 0.55);
+  background: var(--glass-card, rgba(28, 32, 66, 0.85));
+  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.12));
+  box-shadow: var(--card-shadow, 0 10px 30px rgba(4, 6, 20, 0.28));
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
 }
 
 .glass-pill {
-  background: rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--glass-input, rgba(255, 255, 255, 0.08));
+  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.12));
 }
 
-@keyframes pulse-ring {
+.call-overlay {
+  --call-foreground: #f2f4f8;
+  --call-secondary: #c8c1ea;
+  --call-muted: #a9b0c7;
+  --call-accent: #1e90ff;
+  --call-stage: #090b1d;
+  --call-control-hover: rgba(255, 255, 255, 0.14);
+  color: var(--call-foreground);
+  background: var(--gc-bg-mesh, linear-gradient(145deg, #090b1d, #19173b));
+}
+
+:root[data-theme="light"] .call-overlay {
+  --call-foreground: #01161e;
+  --call-secondary: #284b59;
+  --call-muted: #476571;
+  --call-accent: #124559;
+  --call-stage: #d8e5d6;
+  --call-control-hover: rgba(1, 22, 30, 0.08);
+}
+
+.call-backdrop {
+  background: var(--scrim, rgba(9, 11, 26, 0.65));
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.call-panel {
+  border-radius: var(--gc-radius-window, 24px);
+}
+
+.call-stage {
+  background: var(--call-stage);
+  border-color: var(--glass-border-strong, rgba(255, 255, 255, 0.22));
+}
+
+.call-text-primary {
+  color: var(--call-foreground);
+}
+
+.call-text-secondary {
+  color: var(--call-secondary);
+}
+
+.call-text-muted {
+  color: var(--call-muted);
+}
+
+.call-text-accent {
+  color: var(--call-accent);
+}
+
+.call-control {
+  color: var(--call-foreground);
+  background: var(--glass-input, rgba(255, 255, 255, 0.08));
+  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.12));
+  transition: background-color 180ms ease, transform 180ms ease, border-color 180ms ease;
+}
+
+.call-control:hover {
+  background: var(--call-control-hover);
+}
+
+.call-control:focus-visible,
+.call-danger-button:focus-visible,
+.call-accept-button:focus-visible {
+  outline: 2px solid var(--call-accent);
+  outline-offset: 3px;
+}
+
+.call-control--muted {
+  color: #b42332;
+  background: rgba(255, 69, 58, 0.14);
+  border-color: rgba(255, 69, 58, 0.3);
+}
+
+:root[data-theme="dark"] .call-control--muted {
+  color: #fecaca;
+}
+
+.call-pill-danger {
+  color: #b42332;
+  background: rgba(255, 69, 58, 0.12);
+}
+
+:root[data-theme="dark"] .call-pill-danger {
+  color: #fecaca;
+}
+
+.call-select {
+  color-scheme: inherit;
+  color: var(--call-foreground);
+  background: var(--glass-input, rgba(255, 255, 255, 0.08));
+  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.12));
+}
+
+.call-select option {
+  color: var(--call-foreground);
+  background: var(--surface-modal, #181c3a);
+}
+
+:root[data-theme="light"] .call-select option {
+  background: #eff6e0;
+}
+
+.call-video-tile {
+  border: 1px solid var(--glass-border-strong, rgba(255, 255, 255, 0.22));
+  background: var(--surface-modal, #181c3a);
+  box-shadow: var(--window-shadow, 0 12px 30px rgba(3, 5, 16, 0.35));
+}
+
+.call-video--remote {
+  object-fit: contain;
+  background: var(--call-stage);
+}
+
+.call-avatar-image,
+.call-avatar-fallback {
+  border: 1px solid var(--glass-border-strong, rgba(255, 255, 255, 0.22));
+  box-shadow: var(--card-shadow, 0 10px 30px rgba(4, 6, 20, 0.28));
+}
+
+.call-avatar-fallback {
+  background: linear-gradient(135deg, var(--gc-accent, #1e90ff), #4e8eff);
+  color: var(--gc-on-accent, #fff);
+}
+
+.call-avatar-online-indicator {
+  border-color: var(--glass-window, #12142b);
+}
+
+.call-danger-button {
+  color: #fff;
+  background: #dc3545;
+  transition: background-color 180ms ease, transform 180ms ease;
+}
+
+.call-danger-button:hover {
+  background: #c82333;
+}
+
+.call-accept-button {
+  color: #fff;
+  background: #16834a;
+  transition: background-color 180ms ease, transform 180ms ease;
+}
+
+.call-accept-button:hover {
+  background: #116d3d;
+}
+
+.call-quality--excellent {
+  color: #34d399;
+}
+
+.call-quality--good {
+  color: #38bdf8;
+}
+
+.call-quality--poor {
+  color: #fbbf24;
+}
+
+.call-quality--disconnected {
+  color: #fbbf24;
+}
+
+.call-alert-warning {
+  color: #854d0e;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+}
+
+:root[data-theme="dark"] .call-alert-warning {
+  color: #fde68a;
+}
+
+.ring-pulse {
+  animation: call-ring-pulse 1.8s ease-out infinite;
+}
+
+@keyframes call-ring-pulse {
   0% {
-    transform: scale(0.95);
-    opacity: 0.75;
+    box-shadow: 0 0 0 0 rgba(30, 144, 255, 0.42);
   }
   70% {
-    transform: scale(1.28);
-    opacity: 0;
+    box-shadow: 0 0 0 18px rgba(30, 144, 255, 0);
   }
   100% {
-    transform: scale(1.28);
-    opacity: 0;
+    box-shadow: 0 0 0 0 rgba(30, 144, 255, 0);
   }
 }
 
-.ring-pulse::after {
-  content: "";
-  position: absolute;
-  inset: -6px;
-  border-radius: 9999px;
-  border: 2px solid rgba(124, 92, 255, 0.65);
-  animation: pulse-ring 1.8s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+@media (prefers-reduced-motion: reduce) {
+  .ring-pulse {
+    animation: none;
+  }
 }

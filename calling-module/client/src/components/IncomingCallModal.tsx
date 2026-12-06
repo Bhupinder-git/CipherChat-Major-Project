@@ -23,10 +23,10 @@ export function IncomingCallModal({
       role="dialog"
       aria-modal="true"
       aria-label={`Incoming ${isVideo ? "video" : "audio"} call`}
-      className="fixed inset-0 z-50 bg-[#050712]/80 backdrop-blur-md flex items-center justify-center p-4"
+      className="call-overlay call-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
     >
-      <div className="glass-panel rounded-3xl w-full max-w-sm p-8 flex flex-col items-center text-center gap-6">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full glass-pill text-xs font-semibold uppercase tracking-wider text-violet-300">
+      <div className="call-panel glass-panel w-full max-w-sm p-8 flex flex-col items-center text-center gap-6">
+        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full glass-pill text-xs font-semibold uppercase tracking-wider call-text-accent">
           {isVideo ? <Video className="w-3.5 h-3.5" aria-hidden="true" /> : <Phone className="w-3.5 h-3.5" aria-hidden="true" />}
           <span>Incoming {isVideo ? "Video" : "Audio"} Call</span>
         </div>
@@ -34,8 +34,8 @@ export function IncomingCallModal({
         <AvatarBadge name={caller.displayName} avatarUrl={caller.avatarUrl} size="xl" pulse />
 
         <div>
-          <h2 className="text-2xl font-semibold text-white">{caller.displayName}</h2>
-          <p className="text-sm text-slate-300 mt-1">
+          <h2 className="text-2xl font-semibold call-text-primary">{caller.displayName}</h2>
+          <p className="text-sm call-text-secondary mt-1">
             {accepting ? "Connecting media…" : isVideo ? "Wants to start a video call" : "Wants to start an audio call"}
           </p>
         </div>
@@ -46,7 +46,7 @@ export function IncomingCallModal({
             aria-label="Decline call"
             disabled={accepting}
             onClick={onReject}
-            className="h-14 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-semibold inline-flex items-center justify-center gap-2 transition active:scale-[0.98] disabled:opacity-50"
+            className="call-danger-button h-14 rounded-2xl font-semibold inline-flex items-center justify-center gap-2 transition active:scale-[0.98] disabled:opacity-50"
           >
             <PhoneOff className="w-5 h-5" aria-hidden="true" />
             <span>Decline</span>
@@ -57,7 +57,7 @@ export function IncomingCallModal({
             aria-label="Accept call"
             disabled={accepting}
             onClick={onAccept}
-            className="h-14 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold inline-flex items-center justify-center gap-2 transition active:scale-[0.98] disabled:opacity-60"
+            className="call-accept-button h-14 rounded-2xl font-semibold inline-flex items-center justify-center gap-2 transition active:scale-[0.98] disabled:opacity-60"
           >
             {isVideo ? <Video className="w-5 h-5" aria-hidden="true" /> : <Phone className="w-5 h-5" aria-hidden="true" />}
             <span>{accepting ? "Joining…" : "Accept"}</span>

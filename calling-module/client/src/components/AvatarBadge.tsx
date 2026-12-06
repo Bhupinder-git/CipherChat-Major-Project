@@ -27,12 +27,12 @@ export function AvatarBadge({
         <img
           src={avatarUrl}
           alt={name}
-          className={`${sizes} rounded-full object-cover border border-white/20 shadow-lg`}
+          className={`call-avatar-image ${sizes} rounded-full object-cover`}
         />
       ) : (
         <div
           aria-hidden="true"
-          className={`${sizes} rounded-full bg-gradient-to-br from-[#7C5CFF] to-[#4E8EFF] text-white font-semibold flex items-center justify-center border border-white/20 shadow-lg`}
+          className={`call-avatar-fallback ${sizes} rounded-full font-semibold flex items-center justify-center`}
         >
           {initialOf(name)}
         </div>
@@ -40,7 +40,7 @@ export function AvatarBadge({
       {typeof online === "boolean" && (
         <span
           aria-label={online ? "Online" : "Offline"}
-          className={`absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 border-[#0d1126] ${
+          className={`call-avatar-online-indicator absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 ${
             online ? "bg-emerald-400" : "bg-slate-500"
           }`}
         />

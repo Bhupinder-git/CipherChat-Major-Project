@@ -68,6 +68,26 @@ const DEFAULT_SNAPSHOT: CallManagerSnapshot = {
   durationSeconds: 0,
 };
 
+function getAudioConstraints(deviceId?: string): MediaTrackConstraints {
+  return {
+    ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+    autoGainControl: false,
+    channelCount: { ideal: 1 },
+    echoCancellation: true,
+    noiseSuppression: true,
+    sampleRate: { ideal: 48000 },
+  };
+}
+
+function getVideoConstraints(deviceId?: string): MediaTrackConstraints {
+  return {
+    ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: "user" }),
+    width: { ideal: 1280, max: 1280 },
+    height: { ideal: 720, max: 720 },
+    frameRate: { ideal: 24, max: 30 },
+  };
+}
+
 export class CallManager {
   private snapshot: CallManagerSnapshot = { ...DEFAULT_SNAPSHOT };
   private readonly listeners = new Set<() => void>();
@@ -159,13 +179,9 @@ export class CallManager {
   async acquireLocalMedia(callType: CallType): Promise<MediaStream | null> {
     this.setSnapshot({ mediaError: null });
     const wantVideo = callType === "VIDEO";
-    const audioConstraint: MediaTrackConstraints | boolean = this.snapshot.selectedAudioInputId
-      ? { deviceId: { exact: this.snapshot.selectedAudioInputId } }
-      : true;
-    const videoConstraint: MediaTrackConstraints | boolean = wantVideo
-      ? this.snapshot.selectedVideoInputId
-        ? { deviceId: { exact: this.snapshot.selectedVideoInputId }, width: { ideal: 1280 }, height: { ideal: 720 } }
-        : { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } }
+    const audioConstraint = getAudioConstraints(this.snapshot.selectedAudioInputId);
+    const videoConstraint = wantVideo
+      ? getVideoConstraints(this.snapshot.selectedVideoInputId)
       : false;
 
     try {
@@ -176,6 +192,8 @@ export class CallManager {
       this.stopStream(this.snapshot.localStream);
       const audioTrack = stream.getAudioTracks()[0];
       const videoTrack = stream.getVideoTracks()[0];
+      if (audioTrack) audioTrack.contentHint = "speech";
+      if (videoTrack) videoTrack.contentHint = "motion";
       this.setSnapshot({
         localStream: stream,
         micMuted: false,
@@ -377,9 +395,12 @@ export class CallManager {
     if (videoTracks.length === 0) {
       // Try enabling camera mid-call if permission becomes available
       try {
-        const extra = await navigator.mediaDevices.getUserMedia({ video: true });
+        const extra = await navigator.mediaDevices.getUserMedia({
+          video: getVideoConstraints(this.snapshot.selectedVideoInputId),
+        });
         const newTrack = extra.getVideoTracks()[0];
         if (newTrack) {
+          newTrack.contentHint = "motion";
           stream.addTrack(newTrack);
           const videoSender = this.pc?.getSenders().find((s) => s.track?.kind === "video");
           if (videoSender) await videoSender.replaceTrack(newTrack);
@@ -412,11 +433,12 @@ export class CallManager {
     if (!stream) return;
     try {
       const next = await navigator.mediaDevices.getUserMedia({
-        audio: { deviceId: { exact: deviceId } },
+        audio: getAudioConstraints(deviceId),
         video: false,
       });
       const newTrack = next.getAudioTracks()[0];
       if (!newTrack) return;
+      newTrack.contentHint = "speech";
       newTrack.enabled = !this.snapshot.micMuted;
       stream.getAudioTracks().forEach((t) => {
         stream.removeTrack(t);
@@ -437,10 +459,11 @@ export class CallManager {
     try {
       const next = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        video: getVideoConstraints(deviceId),
       });
       const newTrack = next.getVideoTracks()[0];
       if (!newTrack) return;
+      newTrack.contentHint = "motion";
       newTrack.enabled = this.snapshot.cameraEnabled;
       stream.getVideoTracks().forEach((t) => {
         stream.removeTrack(t);
@@ -497,7 +520,7 @@ export class CallManager {
       } else if (event.track && !remoteStream.getTracks().some((e) => e.id === event.track.id)) {
         remoteStream.addTrack(event.track);
       }
-      this.setSnapshot({ remoteStream });
+      this.setSnapshot({ remoteStream: new MediaStream(remoteStream.getTracks()) });
     };
 
     pc.onicecandidate = (event) => {
