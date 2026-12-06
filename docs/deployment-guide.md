@@ -20,6 +20,12 @@ Date: 2026-12-05
 | `TENOR_API_KEY` | `""` | Optional Tenor API key if `GIPHY_API_KEY` is unset |
 | `MAX_UPLOAD_MB` | `15` | Max upload size in MB (`1`–`50`) |
 | `UPLOAD_DIR` | `uploads` | Filesystem directory for uploaded attachments |
+| `CALL_RING_TIMEOUT_MS` | `35000` | Optional incoming-call ring timeout (`5000`–`120000`) |
+| `CALL_RECONNECT_GRACE_MS` | `15000` | Optional WebRTC reconnect grace period (`3000`–`60000`) |
+| `STUN_URLS` | Public Google STUN servers | Optional comma-separated STUN URLs |
+| `TURN_URLS` | `""` | Recommended for reliable calls across restrictive NATs; comma-separated TURN URLs |
+| `TURN_SHARED_SECRET` | `""` | Optional Coturn REST API secret; used to issue short-lived per-user credentials |
+| `TURN_TTL_SECONDS` | `600` | Optional lifetime for generated TURN credentials (`60`–`86400`) |
 
 ### Client Build Environment Variables (`client/src/lib/api.ts`)
 - `VITE_API_URL` (defaults to `http://localhost:4000/api`)
@@ -58,5 +64,7 @@ The Vercel build outputs the client to `client/dist/`. Both providers terminate 
 
 ## 6. Health & Pre-Demo Checklist
 - `GET /api/health` returns `200 { ok: true, service: "cipherchat-server" }`.
+- `GET /api/calls/active` and the `/calling` Socket.IO namespace use the existing CipherChat session cookie; no standalone calling accounts are enabled.
+- Configure TURN for production if direct WebRTC connectivity is insufficient. `TURN_SHARED_SECRET` should match the TURN server's REST-auth secret and must never be exposed as a frontend variable.
 - Ensure the configured `UPLOAD_DIR` exists and is writable if using persistent attachment storage.
 - Configure firewall rules so only HTTP/HTTPS reaches the proxy and MongoDB is not exposed publicly.

@@ -1,6 +1,8 @@
-# CipherChat Audio & Video Calling Module (Standalone)
+# CipherChat Audio & Video Calling Module
 
-Self-contained WebRTC + Socket.IO + Express + MongoDB + React/TypeScript calling application and reusable integration module built for future integration into **CipherChat** without modifying CipherChat's codebase.
+Self-contained WebRTC + Socket.IO + Express + MongoDB + React/TypeScript calling application and reusable integration module. It runs in standalone mode and is integrated into the parent **CipherChat** app using its existing session auth, API server, and Socket.IO server.
+
+From the repository root, `npm run dev`, `npm run build`, and `npm run typecheck` include the integrated calling module. CipherChat displays audio and video call controls in one-to-one chat headers; incoming calls render globally for authenticated users.
 
 ## Features
 - **One-to-One Audio & Video Calls**: Real peer-to-peer WebRTC media (`getUserMedia`, `RTCPeerConnection`), STUN/TURN configuration, incoming/outgoing/active/ended/history screens.

@@ -1,6 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 export default {
-  content: ["./index.html", "./src/**/*.{ts,tsx}"],
+  content: ["./index.html", "./src/**/*.{ts,tsx}", "../calling-module/client/src/**/*.{ts,tsx}"],
   darkMode: "class",
   theme: {
     extend: {

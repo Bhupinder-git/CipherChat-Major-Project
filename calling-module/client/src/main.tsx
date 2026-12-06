@@ -4,6 +4,7 @@ import { BrowserRouter, Link, Route, Routes, useLocation } from "react-router-do
 import { History, Layers, LoaderCircle, LogOut, PhoneCall } from "lucide-react";
 import type { CallParticipantProfile } from "@cipherchat-calling/shared";
 import "./styles.css";
+import "./call-overlay.css";
 import { CallingProvider, useCalling } from "./contexts/CallContext";
 import { StandaloneAuthPage } from "./components/StandaloneAuthPage";
 import { CallingDashboard } from "./components/CallingDashboard";

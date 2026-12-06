@@ -3,10 +3,12 @@ import { createRoot } from "react-dom/client";
 import { Sparkles } from "lucide-react";
 import toast, { Toaster } from "react-hot-toast";
 import { io, type Socket } from "socket.io-client";
+import { CallingProvider } from "@cipherchat-calling/client";
 import type { ConversationSummary, MessageDto, PublicUser } from "@cipherchat/shared";
+import "../../calling-module/client/src/call-overlay.css";
 import "./design-tokens.css";
 import "./styles.css";
-import { api, apiError, socketUrl } from "./lib/api";
+import { api, apiBaseUrl, apiError, socketUrl } from "./lib/api";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
 import { AuthScreen } from "./components/AuthScreen";
 import { Sidebar, type ConnectionStatus } from "./components/Sidebar";
@@ -41,7 +43,22 @@ function App() {
           <span className="text-secondary-md font-medium">Opening your private space…</span>
         </div>
       ) : user ? (
-        <ChatApp user={user} onLogout={() => setUser(null)} />
+        <CallingProvider
+          authAdapter={{
+            user: { id: user.id, displayName: user.username, avatarUrl: user.avatar ?? null },
+            apiBaseUrl,
+            socketUrl,
+            socketNamespace: "/calling",
+            withCredentials: true,
+            onAuthError: () => setUser(null),
+          }}
+        >
+          <ChatApp
+            user={user}
+            onLogout={() => setUser(null)}
+            onUserUpdated={setUser}
+          />
+        </CallingProvider>
       ) : (
         <AuthScreen onAuthenticated={setUser} />
       )}
@@ -74,7 +91,15 @@ function ThemedToaster() {
   );
 }
 
-function ChatApp({ user: initialUser, onLogout }: { user: PublicUser; onLogout: () => void }) {
+function ChatApp({
+  user: initialUser,
+  onLogout,
+  onUserUpdated,
+}: {
+  user: PublicUser;
+  onLogout: () => void;
+  onUserUpdated: (user: PublicUser) => void;
+}) {
   const [user, setUser] = useState(initialUser);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [selected, setSelected] = useState<ConversationSummary | null>(null);
@@ -484,6 +509,7 @@ function ChatApp({ user: initialUser, onLogout }: { user: PublicUser; onLogout: 
   const saveProfile = async (changes: { username?: string; avatar?: string | null }) => {
     const response = await api.patch("/auth/me", changes);
     setUser(response.data.user);
+    onUserUpdated(response.data.user);
     toast.success("Profile updated");
   };
 
@@ -629,7 +655,10 @@ function ChatApp({ user: initialUser, onLogout }: { user: PublicUser; onLogout: 
       {settingsOpen && (
         <SettingsModal
           user={user}
-          onUserUpdated={setUser}
+          onUserUpdated={(updatedUser) => {
+            setUser(updatedUser);
+            onUserUpdated(updatedUser);
+          }}
           onClose={() => setSettingsOpen(false)}
           onSaveProfile={saveProfile}
           onDeleteAccount={deleteAccount}

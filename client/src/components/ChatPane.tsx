@@ -14,6 +14,7 @@ import {
   Lock,
   MoreVertical,
   Paperclip,
+  Phone,
   Pin,
   RefreshCw,
   Reply,
@@ -25,10 +26,12 @@ import {
   Upload,
   Wifi,
   WifiOff,
+  Video,
   X,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import type { Socket } from "socket.io-client";
+import { useCalling } from "@cipherchat-calling/client";
 import type {
   AttachmentMeta,
   ConversationSummary,
@@ -152,6 +155,8 @@ export function ChatPane({
 
   const isGroup = conversation.type === "group";
   const other = conversation.participant;
+  const { callState, startAudioCall, startVideoCall } = useCalling();
+  const callInProgress = callState !== "IDLE";
   const headerName = isGroup ? conversation.name ?? "Group Chat" : other.username;
   const participants = conversation.participants ?? [other, user];
   const memberCount = participants.length;
@@ -681,6 +686,43 @@ export function ChatPane({
             )}
             <span>{socket?.connected ? "Live" : "Offline"}</span>
           </span>
+
+          {!isGroup && (
+            <>
+              <button
+                type="button"
+                aria-label={`Audio call ${other.username}`}
+                title={`Audio call ${other.username}`}
+                disabled={callInProgress}
+                onClick={() =>
+                  void startAudioCall({
+                    id: other.id,
+                    displayName: other.username,
+                    avatarUrl: other.avatar ?? null,
+                  })
+                }
+                className="ui-icon-btn bg-light-primary/10 dark:bg-white/10 text-light-primary dark:text-dark-on-surface hover:bg-light-primary/20 dark:hover:bg-white/20 disabled:opacity-40"
+              >
+                <Phone className="w-[18px] h-[18px]" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label={`Video call ${other.username}`}
+                title={`Video call ${other.username}`}
+                disabled={callInProgress}
+                onClick={() =>
+                  void startVideoCall({
+                    id: other.id,
+                    displayName: other.username,
+                    avatarUrl: other.avatar ?? null,
+                  })
+                }
+                className="ui-icon-btn bg-light-primary/10 dark:bg-white/10 text-light-primary dark:text-dark-on-surface hover:bg-light-primary/20 dark:hover:bg-white/20 disabled:opacity-40"
+              >
+                <Video className="w-[18px] h-[18px]" aria-hidden="true" />
+              </button>
+            </>
+          )}
 
           <button
             type="button"

@@ -8,9 +8,17 @@ import mongoose from "mongoose";
 import { Server } from "socket.io";
 import { z } from "zod";
 import type { AttachmentMeta, GhostStatus, MessageDto, MessageKind, ReplyRef } from "@cipherchat/shared";
+import {
+  attachCallSignaling,
+  callingEnv,
+  CallModel,
+  CallService,
+  createCallRoutes,
+} from "@cipherchat-calling/server/integration";
 import { config } from "./config.js";
 import { AttachmentModel, ConversationModel, MessageModel, ReportModel, SessionModel, UserModel } from "./models.js";
 import { publicUser, requireAuth, verifySessionToken, type AuthedRequest } from "./auth.js";
+import { cipherChatCallingAuthAdapter } from "./callingAdapter.js";
 import { copyStoredFile, deleteStoredFile, openUploadStream, parseMultipartFiles, saveValidatedFile } from "./storage.js";
 import { fetchGifs, isAllowedGifUrl } from "./gifs.js";
 import { findStickerById, STICKER_PACKS } from "./stickers.js";
@@ -44,6 +52,18 @@ const io = new Server(httpServer, {
     const origin = req.headers.origin;
     callback(null, !origin || origin === config.CLIENT_ORIGIN);
   },
+});
+
+const callService = new CallService(cipherChatCallingAuthAdapter, {
+  ringTimeoutMs: callingEnv.CALL_RING_TIMEOUT_MS,
+  reconnectGraceMs: callingEnv.CALL_RECONNECT_GRACE_MS,
+});
+
+app.use("/api", createCallRoutes({ authAdapter: cipherChatCallingAuthAdapter, callService }));
+attachCallSignaling({
+  ioTarget: io.of("/calling"),
+  authAdapter: cipherChatCallingAuthAdapter,
+  callService,
 });
 
 // Multi-session presence tracker: userId -> Set<socketId>
@@ -1939,6 +1959,7 @@ const start = async () => {
     ConversationModel.createIndexes(),
     AttachmentModel.createIndexes(),
     MessageModel.createIndexes(),
+    CallModel.createIndexes(),
   ]);
   return httpServer.listen(config.PORT, () => console.log(`CipherChat API listening on ${config.PORT}`));
 };
