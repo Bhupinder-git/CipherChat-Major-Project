@@ -1,5 +1,13 @@
 import "dotenv/config";
+import { config as loadEnv } from "dotenv";
+import { existsSync } from "node:fs";
+import { basename, resolve } from "node:path";
 import { z } from "zod";
+
+if (basename(process.cwd()) === "server") {
+  const rootEnvPath = resolve(process.cwd(), "../.env");
+  if (existsSync(rootEnvPath)) loadEnv({ path: rootEnvPath });
+}
 
 const schema = z.object({
   PORT: z.coerce.number().default(4000),
