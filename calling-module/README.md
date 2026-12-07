@@ -7,7 +7,8 @@ From the repository root, `npm run dev`, `npm run build`, and `npm run typecheck
 ## Features
 - **One-to-One and Small-Group Calls**: Peer-to-peer WebRTC audio/video, STUN/TURN configuration, and in-chat group calling with participant tiles, hand raise, quick reactions, and call-only chat.
 - **Authoritative Call State Machine**: 14-state server-validated FSM (`IDLE`, `INITIATING`, `RINGING`, `INCOMING`, `ACCEPTING`, `CONNECTING`, `CONNECTED`, `RECONNECTING`, `REJECTED`, `BUSY`, `MISSED`, `CANCELLED`, `ENDED`, `FAILED`).
-- **Media & Call Controls**: Microphone mute/unmute, camera enable/disable, live mic & camera device switching (`replaceTrack`), movable PiP local self-view, fullscreen mode, connection quality stats, and live duration timer.
+- **Media & Call Controls**: Microphone mute/unmute and server-coordinated audio hold/resume, camera enable/disable, desktop screen sharing with camera restoration, local/remote video pinning, live mic & camera device switching (`replaceTrack`), movable PiP local self-view, fullscreen mode, connection quality stats, and live duration timer.
+- **Direct-Call Activity**: In the integrated CipherChat app, persisted one-to-one call activity appears in the direct conversation with a callback action that preserves the original audio/video type. Activity is derived from call records, not inserted as a user message.
 - **Resilience & Signalling Guards**: Pre-`setRemoteDescription` ICE candidate buffering, automatic `iceRestart` recovery, socket disconnect grace period (`CALL_RECONNECT_GRACE_MS`), ring timeout (`CALL_RING_TIMEOUT_MS` -> `MISSED`), idempotent initiation (`clientRequestId`), and per-user initiation rate limiting.
 - **Host Integration Ready**: Backend `CallingAuthAdapter` and frontend `<CallingProvider authAdapter={...}>` exposing `startAudioCall(user)` and `startVideoCall(user)`.
 
@@ -29,6 +30,7 @@ npm run dev
   - `charlie@calling.test` / `DemoPass123!`
 
 Open two browser windows (or an incognito window), sign in as Alice and Bob, and test audio/video calls immediately.
+Screen sharing requires a supported desktop browser; mobile browsers display an unsupported-device fallback. Group calling is available when integrated with CipherChat group conversations and is capped at four participants total.
 
 ## Workspace Scripts
 - `npm run dev` — Runs server (`tsx watch`) and Vite client (`:5174`) concurrently

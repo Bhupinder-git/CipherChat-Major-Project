@@ -24,7 +24,7 @@ All REST routes are prefixed with `/api`. Protected routes require the `cipherch
 | `GET` | `/api/users` | Required | `?query=` | `200 { users }` (max 20, excludes current user, presence included) |
 | `GET` | `/api/conversations` | Required | — | `200 { conversations }` sorted pinned-first then `updatedAt` desc, includes `unreadCount`, `pinned`, `archived` |
 | `POST` | `/api/conversations/direct` | Required | `{ userId }` | `200 { conversation }` (upsert by sorted `participantKey`); `400` if self/missing user |
-| `GET` | `/api/conversations/:id/call-activities` | Direct-conversation member | — | `200 { activities: CallActivityDto[] }`, derived from persisted call records scoped to the exact two participants; `400` for groups |
+| `GET` | `/api/conversations/:id/call-activities` | Direct-conversation member | — | `200 { activities: CallActivityDto[] }`, derived from persisted call records scoped to the exact two participants; used for in-chat activity cards and media-matched callbacks, not user-authored messages; `400` for groups |
 | `POST` | `/api/conversations/group` | Required | `{ name, avatar?, memberIds }` | `201 { conversation }` (creator added as `creatorId`/admin); `400` on duplicates/invalid members |
 | `PATCH` | `/api/conversations/:id/pin` | Member | `{ pinned: boolean }` | `200 { ok: true, pinned }` (per-user `pinnedBy`) |
 | `PATCH` | `/api/conversations/:id/archive` | Member | `{ archived: boolean }` | `200 { ok: true, archived }` (per-user `archivedBy`) |
@@ -66,3 +66,5 @@ Handshake verifies the `cipherchat_token` cookie and `tokenVersion`.
   - `message:new`, `message:updated`, `messages:delivered`, `messages:read`
   - `typing:update`
   - `conversation:created`, `conversation:updated`, `conversation:removed`
+
+Calling socket contracts—including one-to-one hold/resume and membership-authorized group-call signalling—are documented in the [calling module Socket.IO event reference](../calling-module/docs/socket-events.md).
