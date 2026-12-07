@@ -26,6 +26,7 @@ export function useCall(manager: CallManager) {
     (reason?: CallEndReason) => manager.endActiveCall(reason),
     [manager]
   );
+  const toggleHold = useCallback(() => manager.toggleHold(), [manager]);
   const dismissEndedScreen = useCallback(() => manager.dismissEndedScreen(), [manager]);
 
   return {
@@ -45,6 +46,7 @@ export function useCall(manager: CallManager) {
     rejectCall,
     cancelCall,
     endCall,
+    toggleHold,
     dismissEndedScreen,
     apiService: manager.getApiService(),
     ...localMedia,

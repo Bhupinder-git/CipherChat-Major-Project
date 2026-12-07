@@ -15,6 +15,7 @@ Stores call signaling/history metadata only. Audio and video streams never pass 
 | `endedAt` | `Date` (optional) | Terminal timestamp |
 | `duration` | `Number` (seconds, default `0`) | Computed from `endedAt - acceptedAt` when call was answered |
 | `endedBy` | `String` (optional) | User ID that ended, rejected, or cancelled |
+| `heldBy` | `String` (optional) | Participant who placed a connected audio call on hold; removed on resume/end |
 | `endReason` | `CallEndReason` (optional) | `completed \| rejected \| busy \| missed \| timeout \| cancelled \| disconnect \| error` |
 | `callerSnapshot` | `{ id, displayName, avatarUrl? }` | Snapshot display metadata so call history works cleanly even with external auth adapters |
 | `receiverSnapshot` | `{ id, displayName, avatarUrl? }` | Snapshot recipient metadata |

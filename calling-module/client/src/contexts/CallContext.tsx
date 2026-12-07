@@ -90,6 +90,7 @@ export function CallingProvider({
       {isActive && activeCall && remoteParticipant && (
         <ActiveCallView
           call={activeCall}
+          currentUserId={authAdapter.user.id}
           status={callState}
           remoteParticipant={remoteParticipant}
           localStream={callApi.localStream}
@@ -101,10 +102,12 @@ export function CallingProvider({
           durationSeconds={callApi.durationSeconds}
           connectionQuality={callApi.connectionQuality}
           mediaError={callApi.mediaError}
+          callError={callApi.signalingError}
           devices={callApi.devices}
           selectedAudioInputId={callApi.selectedAudioInputId}
           selectedVideoInputId={callApi.selectedVideoInputId}
           onToggleMute={callApi.toggleMute}
+          onToggleHold={callApi.toggleHold}
           onToggleCamera={callApi.toggleCamera}
           onSwitchMicrophone={callApi.switchMicrophone}
           onSwitchCamera={callApi.switchCamera}

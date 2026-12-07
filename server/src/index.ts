@@ -7,7 +7,7 @@ import rateLimit from "express-rate-limit";
 import mongoose from "mongoose";
 import { Server } from "socket.io";
 import { z } from "zod";
-import type { AttachmentMeta, GhostStatus, MessageDto, MessageKind, ReplyRef } from "@cipherchat/shared";
+import type { AttachmentMeta, CallActivityDto, GhostStatus, MessageDto, MessageKind, ReplyRef } from "@cipherchat/shared";
 import {
   attachCallSignaling,
   callingEnv,
@@ -487,6 +487,55 @@ app.post("/api/conversations/direct", requireAuth, async (req: AuthedRequest, re
 
     const summary = await formatConversationSummary(c, req.userId!);
     res.json({ conversation: summary });
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.get("/api/conversations/:id/call-activities", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const conversationId = parseObjectId(req.params.id);
+    const conversation = await ConversationModel.findById(conversationId).lean();
+    if (!conversation || !isMember(conversation, req.userId!)) {
+      return res.status(403).json({ error: "Not a conversation member" });
+    }
+    if (conversation.type !== "direct" || conversation.participants.length !== 2) {
+      return res.status(400).json({ error: "Call activity is only available in direct conversations" });
+    }
+
+    const participantIds = conversation.participants.map((participant) => String(participant));
+    const otherParticipantId = participantIds.find((participantId) => participantId !== req.userId);
+    if (!otherParticipantId) return res.status(400).json({ error: "Invalid direct conversation" });
+
+    const calls = await CallModel.find({
+      $or: [
+        { callerId: req.userId, receiverId: otherParticipantId },
+        { callerId: otherParticipantId, receiverId: req.userId },
+      ],
+      status: { $in: ["REJECTED", "BUSY", "MISSED", "CANCELLED", "ENDED", "FAILED"] },
+    })
+      .sort({ createdAt: 1 })
+      .lean();
+
+    const outcomeByStatus: Record<string, CallActivityDto["outcome"]> = {
+      REJECTED: "declined",
+      BUSY: "busy",
+      MISSED: "missed",
+      CANCELLED: "cancelled",
+      ENDED: "completed",
+      FAILED: "failed",
+    };
+    const activities: CallActivityDto[] = calls.map((call) => ({
+      id: call.callId,
+      callId: call.callId,
+      callType: call.callType,
+      outcome: outcomeByStatus[call.status],
+      direction: call.callerId === req.userId ? "outgoing" : "incoming",
+      duration: Number(call.duration ?? 0),
+      createdAt: (call.endedAt ?? call.createdAt).toISOString(),
+    }));
+
+    res.json({ activities });
   } catch (e) {
     next(e);
   }

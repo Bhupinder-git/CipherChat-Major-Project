@@ -37,6 +37,7 @@ export interface CallRecord {
   duration: number;
   endedBy?: string;
   endReason?: CallEndReason;
+  heldBy?: string;
   caller?: CallParticipantProfile;
   receiver?: CallParticipantProfile;
   createdAt: string;

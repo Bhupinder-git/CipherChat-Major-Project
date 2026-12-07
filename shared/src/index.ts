@@ -8,6 +8,18 @@ export type MessageKind =
   | "gif"
   | "sticker";
 
+export type CallActivityOutcome = "missed" | "declined" | "completed" | "cancelled" | "busy" | "failed";
+
+export type CallActivityDto = {
+  id: string;
+  callId: string;
+  callType: "AUDIO" | "VIDEO";
+  outcome: CallActivityOutcome;
+  direction: "incoming" | "outgoing";
+  duration: number;
+  createdAt: string;
+};
+
 export type AttachmentCategory = "image" | "video" | "document" | "audio";
 
 export type AttachmentMeta = {

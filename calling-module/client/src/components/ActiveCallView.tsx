@@ -6,7 +6,9 @@ import {
   MicOff,
   Minimize2,
   Move,
+  Pause,
   PhoneOff,
+  Play,
   SlidersHorizontal,
   Video,
   VideoOff,
@@ -24,6 +26,7 @@ import { AvatarBadge } from "./AvatarBadge";
 
 export function ActiveCallView({
   call,
+  currentUserId,
   status,
   remoteParticipant,
   localStream,
@@ -35,16 +38,19 @@ export function ActiveCallView({
   durationSeconds,
   connectionQuality,
   mediaError,
+  callError,
   devices,
   selectedAudioInputId,
   selectedVideoInputId,
   onToggleMute,
+  onToggleHold,
   onToggleCamera,
   onSwitchMicrophone,
   onSwitchCamera,
   onEndCall,
 }: {
   call: CallRecord;
+  currentUserId: string;
   status: CallStatus;
   remoteParticipant: CallParticipantProfile;
   localStream: MediaStream | null;
@@ -56,10 +62,12 @@ export function ActiveCallView({
   durationSeconds: number;
   connectionQuality: ConnectionQuality;
   mediaError: string | null;
+  callError: string | null;
   devices: MediaDeviceLists;
   selectedAudioInputId: string;
   selectedVideoInputId: string;
   onToggleMute: () => void;
+  onToggleHold: () => Promise<boolean>;
   onToggleCamera: () => void;
   onSwitchMicrophone: (id: string) => void;
   onSwitchCamera: (id: string) => void;
@@ -72,9 +80,12 @@ export function ActiveCallView({
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showDevices, setShowDevices] = useState(false);
+  const [holdPending, setHoldPending] = useState(false);
   const [pipCorner, setPipCorner] = useState<"bottom-right" | "bottom-left" | "top-right">("bottom-right");
 
   const isVideoCall = call.callType === "VIDEO";
+  const isHeldByCurrentUser = call.heldBy === currentUserId;
+  const isHeldByOther = Boolean(call.heldBy && !isHeldByCurrentUser);
   const hasRemoteVideoTrack = Boolean(remoteStream && remoteStream.getVideoTracks().length > 0 && remoteCameraEnabled);
 
   useEffect(() => {
@@ -122,11 +133,23 @@ export function ActiveCallView({
     );
   };
 
+  const toggleHold = async () => {
+    if (holdPending) return;
+    setHoldPending(true);
+    try {
+      await onToggleHold();
+    } finally {
+      setHoldPending(false);
+    }
+  };
+
   const statusLabel =
     status === "CONNECTING"
       ? "Connecting…"
       : status === "RECONNECTING"
       ? "Reconnecting…"
+      : call.heldBy
+      ? "On hold"
       : formatCallDuration(durationSeconds);
 
   return (
@@ -138,7 +161,7 @@ export function ActiveCallView({
       className="call-overlay fixed inset-0 z-50 flex flex-col justify-between p-3 sm:p-6 overflow-hidden"
     >
       {/* Hidden audio output element guarantees remote audio playback even in audio-only or remote-cam-off modes */}
-      <audio ref={remoteAudioRef} autoPlay playsInline />
+      <audio ref={remoteAudioRef} autoPlay playsInline muted={Boolean(call.heldBy)} />
 
       {/* Top Status Bar */}
       <header className="call-panel glass-panel rounded-2xl px-4 py-3 flex items-center justify-between gap-3 z-20 shrink-0">
@@ -256,11 +279,17 @@ export function ActiveCallView({
               name={remoteParticipant.displayName}
               avatarUrl={remoteParticipant.avatarUrl}
               size="xl"
-              pulse={status === "CONNECTED"}
+              pulse={status === "CONNECTED" && !call.heldBy}
             />
             <div>
               <h3 className="text-2xl font-semibold call-text-primary">{remoteParticipant.displayName}</h3>
-              <p className="text-sm call-text-accent mt-1 font-mono tabular-nums">{statusLabel}</p>
+              <p className="text-sm call-text-accent mt-1 font-mono tabular-nums" aria-live="polite">
+                {call.heldBy
+                  ? isHeldByCurrentUser
+                    ? "You put the call on hold"
+                    : `${remoteParticipant.displayName} put the call on hold`
+                  : statusLabel}
+              </p>
             </div>
           </div>
         )}
@@ -304,28 +333,57 @@ export function ActiveCallView({
           </div>
         )}
 
-        {mediaError && (
-          <div className="call-alert-warning absolute bottom-3 left-3 max-w-xs z-20 rounded-xl px-3 py-2 text-xs flex items-center gap-2">
+        {(mediaError || callError) && (
+          <div
+            role="alert"
+            className="call-alert-warning absolute bottom-3 left-3 right-3 sm:right-auto max-w-xs z-20 rounded-xl px-3 py-2 text-xs flex items-center gap-2"
+          >
             <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>{mediaError}</span>
+            <span>{callError ?? mediaError}</span>
           </div>
         )}
       </div>
 
       {/* Bottom Controls Bar */}
-      <footer className="call-panel glass-panel rounded-2xl px-6 py-4 flex items-center justify-center gap-4 sm:gap-6 z-20 shrink-0">
+      <footer className="call-panel glass-panel rounded-2xl px-3 sm:px-6 pt-3 sm:pt-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-4 flex items-center justify-center gap-3 sm:gap-6 z-20 shrink-0 w-full max-w-xl mx-auto">
         <button
           type="button"
           aria-label={micMuted ? "Unmute microphone" : "Mute microphone"}
           aria-pressed={micMuted}
           onClick={onToggleMute}
-          className={`w-14 h-14 rounded-full inline-flex items-center justify-center transition active:scale-95 ${
+          className={`w-12 h-12 sm:w-14 sm:h-14 min-w-12 min-h-12 rounded-full inline-flex items-center justify-center transition active:scale-95 ${
             micMuted ? "call-control--muted" : "call-control"
           }`}
           title={micMuted ? "Unmute" : "Mute"}
         >
           {micMuted ? <MicOff className="w-6 h-6" aria-hidden="true" /> : <Mic className="w-6 h-6" aria-hidden="true" />}
         </button>
+
+        {!isVideoCall && (
+          <button
+            type="button"
+            aria-label={
+              isHeldByCurrentUser
+                ? "Resume call"
+                : isHeldByOther
+                ? `Call on hold by ${remoteParticipant.displayName}`
+                : "Put call on hold"
+            }
+            aria-pressed={Boolean(call.heldBy)}
+            onClick={() => void toggleHold()}
+            className={`w-12 h-12 sm:w-14 sm:h-14 min-w-12 min-h-12 rounded-full inline-flex items-center justify-center transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${
+              call.heldBy ? "call-control--muted" : "call-control"
+            }`}
+            disabled={holdPending || status !== "CONNECTED" || isHeldByOther}
+            title={isHeldByCurrentUser ? "Resume call" : "Put call on hold"}
+          >
+            {isHeldByCurrentUser ? (
+              <Play className="w-6 h-6" aria-hidden="true" />
+            ) : (
+              <Pause className="w-6 h-6" aria-hidden="true" />
+            )}
+          </button>
+        )}
 
         {isVideoCall && (
           <button
@@ -352,7 +410,7 @@ export function ActiveCallView({
           type="button"
           aria-label="End call"
           onClick={onEndCall}
-          className="call-danger-button w-16 h-14 rounded-full inline-flex items-center justify-center shadow-lg transition active:scale-95"
+          className="call-danger-button w-14 h-12 sm:w-16 sm:h-14 min-w-14 min-h-12 rounded-full inline-flex items-center justify-center shadow-lg transition active:scale-95"
           title="End call"
         >
           <PhoneOff className="w-6 h-6" aria-hidden="true" />

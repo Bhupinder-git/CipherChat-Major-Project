@@ -11,6 +11,8 @@ Defined strictly in `shared/src/events/socketEvents.ts` (`SOCKET_EVENTS`). Every
 | `call:reject` | `{ callId, reason? }` | `{ ok, call?, error? }` | Receiver-only. Transitions to `REJECTED` (`duration: 0`), emits `call:reject` + `call:state` |
 | `call:cancel` | `{ callId }` | `{ ok, call?, error? }` | Caller-only while `INITIATING \| RINGING \| INCOMING`. Transitions to `CANCELLED` |
 | `call:end` | `{ callId, reason? }` | `{ ok, call?, error? }` | Participant-only (`callerId` or `receiverId`). Computes `duration` if `acceptedAt` exists; transitions to `ENDED` / `FAILED` |
+| `call:hold` | `{ callId }` | `{ ok, call?, error? }` | Participant-only; connected audio calls only. Atomically records `heldBy` and broadcasts the authoritative held call |
+| `call:resume` | `{ callId }` | `{ ok, call?, error? }` | Only the participant in `heldBy` may resume; clears persisted hold state and broadcasts the authoritative call |
 | `call:offer` | `{ callId, targetUserId, sdp, iceRestart? }` | `{ ok, error? }` | Validates caller<->receiver pair & non-terminal call; relays to `user:<targetUserId>` |
 | `call:answer` | `{ callId, targetUserId, sdp }` | `{ ok, error? }` | Validates caller<->receiver pair & non-terminal call; relays to `user:<targetUserId>` |
 | `call:ice-candidate` | `{ callId, targetUserId, candidate }` | `{ ok, error? }` | Validates caller<->receiver pair & non-terminal call; relays to `user:<targetUserId>` |
@@ -28,6 +30,8 @@ Defined strictly in `shared/src/events/socketEvents.ts` (`SOCKET_EVENTS`). Every
 | `call:busy` | `{ callId?, receiverId, call? }` | Sent to caller if recipient (or caller) already has an active call |
 | `call:timeout` | `{ callId, call }` | Fired when `CALL_RING_TIMEOUT_MS` expires (`status: "MISSED"`) |
 | `call:end` | `{ callId, endedBy, reason, call }` | Delivered on hangup or disconnect grace expiry |
+| `call:hold` | `{ callId, call, heldBy }` | Delivered to both call participants when an audio call is held |
+| `call:resume` | `{ callId, call, resumedBy }` | Delivered to both call participants when the holder resumes |
 | `call:state` | `{ callId, status, previousStatus?, call, timestamp }` | Authoritative FSM transition broadcast (also sent on socket reconnect if an active call exists) |
 | `call:offer` | `{ callId, fromUserId, sdp, iceRestart? }` | Relayed WebRTC SDP offer |
 | `call:answer` | `{ callId, fromUserId, sdp }` | Relayed WebRTC SDP answer |

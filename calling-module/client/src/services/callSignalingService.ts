@@ -95,6 +95,18 @@ export class CallSignalingService {
     });
   }
 
+  holdCall(callId: string) {
+    return this.emitWithAck((ack) => {
+      this.socket?.emit(SOCKET_EVENTS.CALL_HOLD, { callId }, ack);
+    });
+  }
+
+  resumeCall(callId: string) {
+    return this.emitWithAck((ack) => {
+      this.socket?.emit(SOCKET_EVENTS.CALL_RESUME, { callId }, ack);
+    });
+  }
+
   sendOffer(params: {
     callId: string;
     targetUserId: string;

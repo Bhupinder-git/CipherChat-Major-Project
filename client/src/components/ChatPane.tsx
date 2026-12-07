@@ -34,6 +34,7 @@ import type { Socket } from "socket.io-client";
 import { useCalling } from "@cipherchat-calling/client";
 import type {
   AttachmentMeta,
+  CallActivityDto,
   ConversationSummary,
   GifMeta,
   MentionMeta,
@@ -42,6 +43,7 @@ import type {
   StickerMeta,
 } from "@cipherchat/shared";
 import { Avatar } from "./Avatar";
+import { CallActivityCard } from "./CallActivityCard";
 import { EmojiPicker } from "./EmojiPicker";
 import { GifPicker } from "./GifPicker";
 import { StickerPicker } from "./StickerPicker";
@@ -133,6 +135,7 @@ export function ChatPane({
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const [chatSearchQuery, setChatSearchQuery] = useState("");
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [callActivities, setCallActivities] = useState<CallActivityDto[]>([]);
 
   const [contextMenu, setContextMenu] = useState<{
     message: MessageDto;
@@ -176,6 +179,40 @@ export function ChatPane({
   useEffect(() => {
     socket?.emit("conversation:join", conversation.id);
   }, [socket, conversation.id]);
+
+  useEffect(() => {
+    setCallActivities([]);
+  }, [conversation.id]);
+
+  useEffect(() => {
+    let active = true;
+    if (isGroup) {
+      setCallActivities([]);
+      return () => {
+        active = false;
+      };
+    }
+    if (
+      callState !== "IDLE" &&
+      !["REJECTED", "BUSY", "MISSED", "CANCELLED", "ENDED", "FAILED"].includes(callState)
+    ) {
+      return;
+    }
+    setCallActivities([]);
+
+    void api
+      .get<{ activities: CallActivityDto[] }>(`/conversations/${conversation.id}/call-activities`)
+      .then(({ data }) => {
+        if (active) setCallActivities(data.activities);
+      })
+      .catch(() => {
+        if (active) setCallActivities([]);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [conversation.id, isGroup, callState]);
 
   useEffect(() => {
     setGhost(false);
@@ -227,7 +264,7 @@ export function ChatPane({
     }
     const el = threadRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages.length, conversation.id, typingNames.length]);
+  }, [messages.length, callActivities.length, conversation.id, typingNames.length]);
 
   useEffect(() => {
     const el = inputRef.current;
@@ -595,6 +632,25 @@ export function ChatPane({
         (m.body ?? "").toLowerCase().includes(chatSearchQuery.trim().toLowerCase())
       )
     : messages;
+  const timelineItems: Array<
+    | { type: "message"; id: string; createdAt: string; message: MessageDto }
+    | { type: "call"; id: string; createdAt: string; activity: CallActivityDto }
+  > = [
+    ...filteredMessages.map((message) => ({
+      type: "message" as const,
+      id: message.id,
+      createdAt: message.createdAt,
+      message,
+    })),
+    ...(!chatSearchQuery.trim() && !isGroup
+      ? callActivities.map((activity) => ({
+          type: "call" as const,
+          id: activity.id,
+          createdAt: activity.createdAt,
+          activity,
+        }))
+      : []),
+  ].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
 
   return (
     <section
@@ -859,60 +915,76 @@ export function ChatPane({
             <LoaderCircle className="w-7 h-7 animate-spin text-light-primary dark:text-dark-primary" aria-hidden="true" />
             <span>Loading conversation…</span>
           </div>
-        ) : filteredMessages.length > 0 ? (
+        ) : timelineItems.length > 0 ? (
           <>
-            {filteredMessages.map((message, index) => {
-              const prev = index > 0 ? filteredMessages[index - 1] : null;
-              const showDate = !prev || dayKey(prev.createdAt) !== dayKey(message.createdAt);
-              const sender = participantLookup(message.senderId);
-              const own = message.senderId === user.id;
+            {timelineItems.map((item, index) => {
+              const previous = index > 0 ? timelineItems[index - 1] : null;
+              const showDate = !previous || dayKey(previous.createdAt) !== dayKey(item.createdAt);
 
               return (
-                <React.Fragment key={message.id}>
+                <React.Fragment key={`${item.type}:${item.id}`}>
                   {showDate && (
                     <div className="flex justify-center my-space-1">
                       <span className="glass-card px-space-3 py-space-1 rounded-pill text-caption-sm text-light-text-tertiary dark:text-dark-text-tertiary">
-                        {formatDateDivider(message.createdAt)}
+                        {formatDateDivider(item.createdAt)}
                       </span>
                     </div>
                   )}
-                  <div
-                    ref={(node) => {
-                      if (node) messageNodeRefs.current.set(message.id, node);
-                      else messageNodeRefs.current.delete(message.id);
-                    }}
-                    className={`flex flex-col transition-all duration-default rounded-bubble ${
-                      highlightedMsgId === message.id
-                        ? "ring-2 ring-light-primary dark:ring-dark-primary bg-light-primary/10 dark:bg-dark-primary/15 p-1"
-                        : ""
-                    }`}
-                  >
-                    <MessageItem
-                      message={message}
-                      own={own}
-                      isGroup={isGroup}
-                      senderName={sender?.username ?? other.username}
-                      senderAvatar={sender?.avatar}
-                      currentUserId={user.id}
-                      participants={participants}
-                      editing={editingMessageId === message.id}
-                      onStartEdit={() => setEditingMessageId(message.id)}
-                      onStopEdit={() => setEditingMessageId(null)}
-                      onUpdateMessage={(updated) =>
-                        setMessages((curr) => curr.map((m) => (m.id === updated.id ? updated : m)))
-                      }
-                      onRemoveMessage={(id) =>
-                        setMessages((curr) => curr.filter((m) => m.id !== id))
-                      }
-                      onTriggerReply={() => triggerReplyFor(message)}
-                      onScrollToQuote={scrollToMessage}
-                      onToggleReaction={(emoji) => void toggleReaction(message.id, emoji)}
-                      onPreviewImage={(url, name) => setLightbox({ url, name })}
-                      onOpenContextMenu={(x, y) =>
-                        setContextMenu({ message, own, x, y })
-                      }
+                  {item.type === "call" ? (
+                    <CallActivityCard
+                      activity={item.activity}
+                      onCallback={() => {
+                        const recipient = {
+                          id: other.id,
+                          displayName: other.username,
+                          avatarUrl: other.avatar ?? null,
+                        };
+                        if (item.activity.callType === "VIDEO") void startVideoCall(recipient);
+                        else void startAudioCall(recipient);
+                      }}
                     />
-                  </div>
+                  ) : (() => {
+                      const message = item.message;
+                      const sender = participantLookup(message.senderId);
+                      const own = message.senderId === user.id;
+                      return (
+                        <div
+                          ref={(node) => {
+                            if (node) messageNodeRefs.current.set(message.id, node);
+                            else messageNodeRefs.current.delete(message.id);
+                          }}
+                          className={`flex flex-col transition-all duration-default rounded-bubble ${
+                            highlightedMsgId === message.id
+                              ? "ring-2 ring-light-primary dark:ring-dark-primary bg-light-primary/10 dark:bg-dark-primary/15 p-1"
+                              : ""
+                          }`}
+                        >
+                          <MessageItem
+                            message={message}
+                            own={own}
+                            isGroup={isGroup}
+                            senderName={sender?.username ?? other.username}
+                            senderAvatar={sender?.avatar}
+                            currentUserId={user.id}
+                            participants={participants}
+                            editing={editingMessageId === message.id}
+                            onStartEdit={() => setEditingMessageId(message.id)}
+                            onStopEdit={() => setEditingMessageId(null)}
+                            onUpdateMessage={(updated) =>
+                              setMessages((curr) => curr.map((m) => (m.id === updated.id ? updated : m)))
+                            }
+                            onRemoveMessage={(id) =>
+                              setMessages((curr) => curr.filter((m) => m.id !== id))
+                            }
+                            onTriggerReply={() => triggerReplyFor(message)}
+                            onScrollToQuote={scrollToMessage}
+                            onToggleReaction={(emoji) => void toggleReaction(message.id, emoji)}
+                            onPreviewImage={(url, name) => setLightbox({ url, name })}
+                            onOpenContextMenu={(x, y) => setContextMenu({ message, own, x, y })}
+                          />
+                        </div>
+                      );
+                    })()}
                 </React.Fragment>
               );
             })}

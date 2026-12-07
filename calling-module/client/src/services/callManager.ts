@@ -376,7 +376,7 @@ export class CallManager {
     if (!stream) return;
     const nextMuted = !this.snapshot.micMuted;
     stream.getAudioTracks().forEach((track) => {
-      track.enabled = !nextMuted;
+      track.enabled = !nextMuted && !this.snapshot.activeCall?.heldBy;
     });
     this.setSnapshot({ micMuted: nextMuted });
     if (this.snapshot.activeCall) {
@@ -386,6 +386,36 @@ export class CallManager {
         cameraEnabled: this.snapshot.cameraEnabled,
       });
     }
+  }
+
+  async toggleHold(): Promise<boolean> {
+    const call = this.snapshot.activeCall;
+    if (!call || call.callType !== "AUDIO" || this.snapshot.callState !== "CONNECTED") return false;
+
+    const resuming = call.heldBy === this.adapter.user.id;
+    if (call.heldBy && !resuming) {
+      this.setSnapshot({ signalingError: "The other participant has put the call on hold." });
+      return false;
+    }
+
+    const ack = resuming
+      ? await this.signaling.resumeCall(call.callId)
+      : await this.signaling.holdCall(call.callId);
+    if (!ack.ok || !ack.call) {
+      this.setSnapshot({ signalingError: ack.error ?? "Unable to update call hold state." });
+      return false;
+    }
+
+    this.applyCallHoldState(ack.call);
+    this.setSnapshot({ signalingError: null });
+    return true;
+  }
+
+  private applyCallHoldState(call: CallRecord) {
+    this.snapshot.localStream?.getAudioTracks().forEach((track) => {
+      track.enabled = !this.snapshot.micMuted && !call.heldBy;
+    });
+    this.setSnapshot({ activeCall: call });
   }
 
   async toggleCamera() {
@@ -439,7 +469,7 @@ export class CallManager {
       const newTrack = next.getAudioTracks()[0];
       if (!newTrack) return;
       newTrack.contentHint = "speech";
-      newTrack.enabled = !this.snapshot.micMuted;
+      newTrack.enabled = !this.snapshot.micMuted && !this.snapshot.activeCall?.heldBy;
       stream.getAudioTracks().forEach((t) => {
         stream.removeTrack(t);
         t.stop();
@@ -803,6 +833,14 @@ export class CallManager {
       }
     });
 
+    socket.on(SOCKET_EVENTS.CALL_HOLD, ({ callId, call }) => {
+      if (this.snapshot.activeCall?.callId === callId) this.applyCallHoldState(call);
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_RESUME, ({ callId, call }) => {
+      if (this.snapshot.activeCall?.callId === callId) this.applyCallHoldState(call);
+    });
+
     socket.on(SOCKET_EVENTS.CALL_STATE, ({ callId, status, call }) => {
       if (this.snapshot.activeCall?.callId !== callId) return;
       if (isTerminalCallState(status)) {
@@ -811,6 +849,9 @@ export class CallManager {
       }
       // Keep receiver in INCOMING view until receiver accepts
       if (this.snapshot.callState === "INCOMING" && status === "RINGING") return;
+      this.snapshot.localStream?.getAudioTracks().forEach((track) => {
+        track.enabled = !this.snapshot.micMuted && !call.heldBy;
+      });
       this.setSnapshot({ activeCall: call, callState: status });
     });
 

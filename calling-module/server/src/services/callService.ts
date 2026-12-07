@@ -74,6 +74,7 @@ export class CallService {
       duration: Number(doc.duration ?? 0),
       ...(doc.endedBy ? { endedBy: doc.endedBy } : {}),
       ...(doc.endReason ? { endReason: doc.endReason } : {}),
+      ...(doc.heldBy ? { heldBy: doc.heldBy } : {}),
       ...(doc.callerSnapshot ? { caller: doc.callerSnapshot } : {}),
       ...(doc.receiverSnapshot ? { receiver: doc.receiverSnapshot } : {}),
       createdAt: doc.createdAt instanceof Date ? doc.createdAt.toISOString() : String(doc.createdAt),
@@ -408,6 +409,7 @@ export class CallService {
             : reason,
           duration,
         },
+        $unset: { heldBy: 1 },
       },
       { new: true }
     ).lean();
@@ -419,6 +421,47 @@ export class CallService {
     }
 
     return { call: this.toCallRecord(updated), previousStatus: existing.status };
+  }
+
+  async holdCall(callId: string, userId: string): Promise<CallRecord> {
+    const existing = await CallModel.findOne({ callId }).lean();
+    if (!existing) throw new CallServiceError("Call not found", "NOT_FOUND", 404);
+    if (existing.callerId !== userId && existing.receiverId !== userId) {
+      throw new CallServiceError("Not a participant of this call", "UNAUTHORIZED", 403);
+    }
+    if (existing.callType !== "AUDIO" || existing.status !== "CONNECTED") {
+      throw new CallServiceError("Only connected audio calls can be put on hold", "INVALID_STATE", 409);
+    }
+    if (existing.heldBy) {
+      throw new CallServiceError("Call is already on hold", "INVALID_STATE", 409);
+    }
+
+    const updated = await CallModel.findOneAndUpdate(
+      { callId, status: "CONNECTED", callType: "AUDIO", heldBy: { $exists: false } },
+      { $set: { heldBy: userId } },
+      { new: true }
+    ).lean();
+    if (!updated) throw new CallServiceError("Call state changed; try again", "INVALID_STATE", 409);
+    return this.toCallRecord(updated);
+  }
+
+  async resumeCall(callId: string, userId: string): Promise<CallRecord> {
+    const existing = await CallModel.findOne({ callId }).lean();
+    if (!existing) throw new CallServiceError("Call not found", "NOT_FOUND", 404);
+    if (existing.callerId !== userId && existing.receiverId !== userId) {
+      throw new CallServiceError("Not a participant of this call", "UNAUTHORIZED", 403);
+    }
+    if (existing.heldBy !== userId) {
+      throw new CallServiceError("Only the participant who placed the call on hold can resume it", "UNAUTHORIZED", 403);
+    }
+
+    const updated = await CallModel.findOneAndUpdate(
+      { callId, status: "CONNECTED", heldBy: userId },
+      { $unset: { heldBy: 1 } },
+      { new: true }
+    ).lean();
+    if (!updated) throw new CallServiceError("Call state changed; try again", "INVALID_STATE", 409);
+    return this.toCallRecord(updated);
   }
 
   async validateSignalingParticipant(params: {

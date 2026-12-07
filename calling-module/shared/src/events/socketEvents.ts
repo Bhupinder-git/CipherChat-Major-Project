@@ -31,6 +31,8 @@ export const SOCKET_EVENTS = {
   CALL_ICE_CANDIDATE: "call:ice-candidate",
   CALL_CONNECTED: "call:connected",
   CALL_END: "call:end",
+  CALL_HOLD: "call:hold",
+  CALL_RESUME: "call:resume",
   CALL_BUSY: "call:busy",
   CALL_TIMEOUT: "call:timeout",
   CALL_STATE: "call:state",
@@ -60,6 +62,8 @@ export interface ClientToServerEvents {
     payload: { callId: string; reason?: CallEndReason },
     ack?: (res: CallAckResponse) => void
   ) => void;
+  [SOCKET_EVENTS.CALL_HOLD]: (payload: { callId: string }, ack?: (res: CallAckResponse) => void) => void;
+  [SOCKET_EVENTS.CALL_RESUME]: (payload: { callId: string }, ack?: (res: CallAckResponse) => void) => void;
   [SOCKET_EVENTS.CALL_OFFER]: (
     payload: { callId: string; targetUserId: string; sdp: RTCSessionDescriptionPayload; iceRestart?: boolean },
     ack?: (res: CallAckResponse) => void
@@ -141,6 +145,8 @@ export interface ServerToClientEvents {
     reason: CallEndReason;
     call: CallRecord;
   }) => void;
+  [SOCKET_EVENTS.CALL_HOLD]: (payload: { callId: string; call: CallRecord; heldBy: string }) => void;
+  [SOCKET_EVENTS.CALL_RESUME]: (payload: { callId: string; call: CallRecord; resumedBy: string }) => void;
   [SOCKET_EVENTS.CALL_MEDIA_STATE]: (payload: {
     callId: string;
     userId: string;

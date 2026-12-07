@@ -315,6 +315,36 @@ export function attachCallSignaling(deps: {
       }
     });
 
+    socket.on(SOCKET_EVENTS.CALL_HOLD, async (rawPayload, ack) => {
+      try {
+        const { callId } = callIdOnlySchema.parse(rawPayload);
+        const call = await callService.holdCall(callId, uid);
+        ack?.({ ok: true, call });
+        emitToCallParticipants(call, SOCKET_EVENTS.CALL_HOLD, {
+          callId: call.callId,
+          call,
+          heldBy: uid,
+        });
+      } catch (err) {
+        handleErrorAck(ack, err);
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_RESUME, async (rawPayload, ack) => {
+      try {
+        const { callId } = callIdOnlySchema.parse(rawPayload);
+        const call = await callService.resumeCall(callId, uid);
+        ack?.({ ok: true, call });
+        emitToCallParticipants(call, SOCKET_EVENTS.CALL_RESUME, {
+          callId: call.callId,
+          call,
+          resumedBy: uid,
+        });
+      } catch (err) {
+        handleErrorAck(ack, err);
+      }
+    });
+
     socket.on(SOCKET_EVENTS.CALL_OFFER, async (rawPayload, ack) => {
       try {
         const payload = offerAnswerSchema.parse(rawPayload);
