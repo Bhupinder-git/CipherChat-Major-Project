@@ -15,6 +15,7 @@ import {
   MoreVertical,
   Paperclip,
   Phone,
+  PhoneCall,
   Pin,
   RefreshCw,
   Reply,
@@ -158,8 +159,10 @@ export function ChatPane({
 
   const isGroup = conversation.type === "group";
   const other = conversation.participant;
-  const { callState, startAudioCall, startVideoCall } = useCalling();
+  const { callState, startAudioCall, startVideoCall, groupCallManager, groupCall } = useCalling();
   const callInProgress = callState !== "IDLE";
+  const groupCallInProgress = Boolean(groupCall.call || groupCall.invite);
+  const incomingGroupInvite = groupCall.invite?.conversationId === conversation.id ? groupCall.invite : null;
   const headerName = isGroup ? conversation.name ?? "Group Chat" : other.username;
   const participants = conversation.participants ?? [other, user];
   const memberCount = participants.length;
@@ -213,6 +216,10 @@ export function ChatPane({
       active = false;
     };
   }, [conversation.id, isGroup, callState]);
+
+  useEffect(() => {
+    if (isGroup) void groupCallManager.findActive(conversation.id);
+  }, [conversation.id, groupCallManager, isGroup]);
 
   useEffect(() => {
     setGhost(false);
@@ -743,7 +750,47 @@ export function ChatPane({
             <span>{socket?.connected ? "Live" : "Offline"}</span>
           </span>
 
-          {!isGroup && (
+          {isGroup ? (
+            incomingGroupInvite ? (
+              <button
+                type="button"
+                aria-label="Join group call"
+                title="Join group call"
+                disabled={callInProgress || Boolean(groupCall.call)}
+                onClick={() => void groupCallManager.join(incomingGroupInvite.callId, incomingGroupInvite.callType)}
+                className="ui-icon-btn bg-light-primary/10 dark:bg-white/10 text-light-primary dark:text-dark-on-surface disabled:opacity-40"
+              >
+                <PhoneCall className="w-[18px] h-[18px]" aria-hidden="true" />
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  aria-label={`Start audio group call in ${headerName}`}
+                  title="Start audio group call"
+                  disabled={callInProgress || groupCallInProgress}
+                  onClick={() => void groupCallManager.start(conversation.id, "AUDIO").then((ok) => {
+                    if (!ok) toast.error(groupCallManager.getSnapshot().error ?? "Could not start group call");
+                  })}
+                  className="ui-icon-btn bg-light-primary/10 dark:bg-white/10 text-light-primary dark:text-dark-on-surface disabled:opacity-40"
+                >
+                  <Phone className="w-[18px] h-[18px]" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Start video group call in ${headerName}`}
+                  title="Start video group call"
+                  disabled={callInProgress || groupCallInProgress}
+                  onClick={() => void groupCallManager.start(conversation.id, "VIDEO").then((ok) => {
+                    if (!ok) toast.error(groupCallManager.getSnapshot().error ?? "Could not start group call");
+                  })}
+                  className="ui-icon-btn bg-light-primary/10 dark:bg-white/10 text-light-primary dark:text-dark-on-surface disabled:opacity-40"
+                >
+                  <Video className="w-[18px] h-[18px]" aria-hidden="true" />
+                </button>
+              </>
+            )
+          ) : (
             <>
               <button
                 type="button"

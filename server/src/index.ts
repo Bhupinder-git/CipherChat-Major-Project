@@ -13,6 +13,7 @@ import {
   callingEnv,
   CallModel,
   CallService,
+  GroupCallService,
   createCallRoutes,
 } from "@cipherchat-calling/server/integration";
 import { config } from "./config.js";
@@ -58,12 +59,14 @@ const callService = new CallService(cipherChatCallingAuthAdapter, {
   ringTimeoutMs: callingEnv.CALL_RING_TIMEOUT_MS,
   reconnectGraceMs: callingEnv.CALL_RECONNECT_GRACE_MS,
 });
+const groupCallService = new GroupCallService(cipherChatCallingAuthAdapter);
 
 app.use("/api", createCallRoutes({ authAdapter: cipherChatCallingAuthAdapter, callService }));
 attachCallSignaling({
   ioTarget: io.of("/calling"),
   authAdapter: cipherChatCallingAuthAdapter,
   callService,
+  groupCallService,
 });
 
 // Multi-session presence tracker: userId -> Set<socketId>

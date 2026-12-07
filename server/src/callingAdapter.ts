@@ -3,6 +3,7 @@ import type { CallParticipantProfile } from "@cipherchat-calling/shared";
 import type { CallingAuthAdapter } from "@cipherchat-calling/server/integration";
 import { verifySessionToken } from "./auth.js";
 import { UserModel } from "./models.js";
+import { ConversationModel } from "./models.js";
 
 function cookieValue(header: string | undefined, name: string): string | undefined {
   const prefix = `${name}=`;
@@ -38,4 +39,16 @@ export const cipherChatCallingAuthAdapter: CallingAuthAdapter = {
   },
 
   getParticipantProfile,
+  async getGroupConversationParticipants(conversationId) {
+    const conversation = await ConversationModel.findById(conversationId)
+      .select("type participants")
+      .populate("participants", "username avatar")
+      .lean();
+    if (!conversation || conversation.type !== "group") return null;
+    return (conversation.participants as any[]).map((participant) => ({
+      id: String(participant._id),
+      displayName: participant.username,
+      avatarUrl: participant.avatar ?? null,
+    }));
+  },
 };

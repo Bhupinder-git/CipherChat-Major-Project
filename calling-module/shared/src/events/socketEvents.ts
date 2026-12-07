@@ -1,5 +1,6 @@
 import type { CallStatus } from "../constants/callStates.js";
 import type { CallEndReason, CallParticipantProfile, CallRecord, CallType } from "../types/call.js";
+import type { GroupCallReaction, GroupCallRecord } from "../types/groupCall.js";
 
 export interface RTCSessionDescriptionPayload {
   type: "offer" | "answer" | "pranswer" | "rollback";
@@ -39,6 +40,19 @@ export const SOCKET_EVENTS = {
   CALL_MEDIA_STATE: "call:media-state",
   PRESENCE_LIST: "presence:list",
   PRESENCE_UPDATE: "presence:update",
+  GROUP_CALL_START: "group-call:start",
+  GROUP_CALL_FIND_ACTIVE: "group-call:find-active",
+  GROUP_CALL_JOIN: "group-call:join",
+  GROUP_CALL_LEAVE: "group-call:leave",
+  GROUP_CALL_HAND_RAISE: "group-call:hand-raise",
+  GROUP_CALL_REACTION: "group-call:reaction",
+  GROUP_CALL_MESSAGE: "group-call:message",
+  GROUP_CALL_OFFER: "group-call:offer",
+  GROUP_CALL_ANSWER: "group-call:answer",
+  GROUP_CALL_ICE_CANDIDATE: "group-call:ice-candidate",
+  GROUP_CALL_INVITE: "group-call:invite",
+  GROUP_CALL_UPDATED: "group-call:updated",
+  GROUP_CALL_ENDED: "group-call:ended",
 } as const;
 
 export interface ClientToServerEvents {
@@ -85,6 +99,44 @@ export interface ClientToServerEvents {
     micMuted: boolean;
     cameraEnabled: boolean;
   }) => void;
+  [SOCKET_EVENTS.GROUP_CALL_START]: (
+    payload: { conversationId: string; callType: CallType },
+    ack?: (res: GroupCallAckResponse) => void
+  ) => void;
+  [SOCKET_EVENTS.GROUP_CALL_FIND_ACTIVE]: (
+    payload: { conversationId: string },
+    ack?: (res: GroupCallAckResponse) => void
+  ) => void;
+  [SOCKET_EVENTS.GROUP_CALL_JOIN]: (
+    payload: { callId: string },
+    ack?: (res: GroupCallAckResponse) => void
+  ) => void;
+  [SOCKET_EVENTS.GROUP_CALL_LEAVE]: (payload: { callId: string }) => void;
+  [SOCKET_EVENTS.GROUP_CALL_HAND_RAISE]: (payload: { callId: string; handRaised: boolean }) => void;
+  [SOCKET_EVENTS.GROUP_CALL_REACTION]: (payload: { callId: string; reaction: GroupCallReaction }) => void;
+  [SOCKET_EVENTS.GROUP_CALL_MESSAGE]: (
+    payload: { callId: string; text: string },
+    ack?: (res: GroupCallAckResponse) => void
+  ) => void;
+  [SOCKET_EVENTS.GROUP_CALL_OFFER]: (
+    payload: { callId: string; targetUserId: string; sdp: RTCSessionDescriptionPayload },
+    ack?: (res: GroupCallAckResponse) => void
+  ) => void;
+  [SOCKET_EVENTS.GROUP_CALL_ANSWER]: (
+    payload: { callId: string; targetUserId: string; sdp: RTCSessionDescriptionPayload },
+    ack?: (res: GroupCallAckResponse) => void
+  ) => void;
+  [SOCKET_EVENTS.GROUP_CALL_ICE_CANDIDATE]: (
+    payload: { callId: string; targetUserId: string; candidate: RTCIceCandidatePayload },
+    ack?: (res: GroupCallAckResponse) => void
+  ) => void;
+}
+
+export interface GroupCallAckResponse {
+  ok: boolean;
+  call?: GroupCallRecord;
+  error?: string;
+  code?: "UNAUTHORIZED" | "NOT_FOUND" | "INVALID_STATE" | "ROOM_FULL" | "ALREADY_IN_CALL" | "VALIDATION_ERROR";
 }
 
 export interface ServerToClientEvents {
@@ -155,4 +207,38 @@ export interface ServerToClientEvents {
   }) => void;
   [SOCKET_EVENTS.PRESENCE_LIST]: (payload: { onlineUserIds: string[] }) => void;
   [SOCKET_EVENTS.PRESENCE_UPDATE]: (payload: { userId: string; online: boolean }) => void;
+  [SOCKET_EVENTS.GROUP_CALL_INVITE]: (payload: {
+    callId: string;
+    conversationId: string;
+    caller: CallParticipantProfile;
+    callType: CallType;
+  }) => void;
+  [SOCKET_EVENTS.GROUP_CALL_UPDATED]: (payload: { call: GroupCallRecord }) => void;
+  [SOCKET_EVENTS.GROUP_CALL_ENDED]: (payload: { callId: string; conversationId: string }) => void;
+  [SOCKET_EVENTS.GROUP_CALL_HAND_RAISE]: (payload: {
+    callId: string;
+    userId: string;
+    handRaised: boolean;
+  }) => void;
+  [SOCKET_EVENTS.GROUP_CALL_REACTION]: (payload: {
+    callId: string;
+    userId: string;
+    reaction: GroupCallReaction;
+  }) => void;
+  [SOCKET_EVENTS.GROUP_CALL_MESSAGE]: (payload: { callId: string; message: GroupCallRecord["messages"][number] }) => void;
+  [SOCKET_EVENTS.GROUP_CALL_OFFER]: (payload: {
+    callId: string;
+    fromUserId: string;
+    sdp: RTCSessionDescriptionPayload;
+  }) => void;
+  [SOCKET_EVENTS.GROUP_CALL_ANSWER]: (payload: {
+    callId: string;
+    fromUserId: string;
+    sdp: RTCSessionDescriptionPayload;
+  }) => void;
+  [SOCKET_EVENTS.GROUP_CALL_ICE_CANDIDATE]: (payload: {
+    callId: string;
+    fromUserId: string;
+    candidate: RTCIceCandidatePayload;
+  }) => void;
 }

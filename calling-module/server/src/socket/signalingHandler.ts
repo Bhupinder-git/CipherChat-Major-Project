@@ -5,6 +5,9 @@ import {
   type CallRecord,
   type CallStatus,
   type ClientToServerEvents,
+  type GroupCallAckResponse,
+  type GroupCallRecord,
+  type GroupCallReaction,
   type ServerToClientEvents,
 } from "@cipherchat-calling/shared";
 import type { Namespace, Server, Socket } from "socket.io";
@@ -12,6 +15,7 @@ import { z } from "zod";
 import { env } from "../config/env.js";
 import { SocketRateLimiter } from "../middleware/rateLimiter.js";
 import { CallService, CallServiceError } from "../services/callService.js";
+import { GroupCallService, GroupCallServiceError } from "../services/groupCallService.js";
 import type { CallingAuthAdapter } from "../types/auth.js";
 
 const uuidSchema = z.string().uuid();
@@ -57,6 +61,38 @@ const mediaStateSchema = z.object({
   micMuted: z.boolean(),
   cameraEnabled: z.boolean(),
 });
+const groupStartSchema = z.object({
+  conversationId: z.string().regex(/^[a-f\d]{24}$/i),
+  callType: z.enum(["AUDIO", "VIDEO"]),
+});
+const groupConversationSchema = z.object({
+  conversationId: z.string().regex(/^[a-f\d]{24}$/i),
+});
+const groupCallIdSchema = z.object({ callId: uuidSchema });
+const handRaiseSchema = z.object({ callId: uuidSchema, handRaised: z.boolean() });
+const groupReactionSchema = z.object({
+  callId: uuidSchema,
+  reaction: z.enum(["👍", "❤️", "😂", "🎉", "👏"]),
+});
+const groupMessageSchema = z.object({ callId: uuidSchema, text: z.string().trim().min(1).max(1000) });
+const groupDescriptionSchema = z.object({
+  callId: uuidSchema,
+  targetUserId: z.string().trim().min(1).max(128),
+  sdp: z.object({
+    type: z.enum(["offer", "answer", "pranswer", "rollback"]),
+    sdp: z.string().max(250_000).optional(),
+  }),
+});
+const groupIceSchema = z.object({
+  callId: uuidSchema,
+  targetUserId: z.string().trim().min(1).max(128),
+  candidate: z.object({
+    candidate: z.string().max(4096),
+    sdpMid: z.string().max(128).nullable().optional(),
+    sdpMLineIndex: z.number().int().min(0).max(64).nullable().optional(),
+    usernameFragment: z.string().max(256).nullable().optional(),
+  }),
+});
 
 type TypedIO = Server<ClientToServerEvents, ServerToClientEvents> | Namespace<ClientToServerEvents, ServerToClientEvents>;
 type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
@@ -69,9 +105,11 @@ export function attachCallSignaling(deps: {
   ioTarget: TypedIO;
   authAdapter: CallingAuthAdapter;
   callService: CallService;
+  groupCallService?: GroupCallService;
 }) {
-  const { ioTarget, authAdapter, callService } = deps;
+  const { ioTarget, authAdapter, callService, groupCallService = new GroupCallService(authAdapter) } = deps;
   const userSockets = new Map<string, Set<string>>();
+  const groupCallSocketUsers = new Map<string, Map<string, Set<string>>>();
   const initiateLimiter = new SocketRateLimiter(env.CALL_INITIATE_RATE_MAX, 60_000);
 
   const emitToCallParticipants = <E extends keyof ServerToClientEvents>(
@@ -80,6 +118,19 @@ export function attachCallSignaling(deps: {
     payload: Parameters<ServerToClientEvents[E]>[0]
   ) => {
     (ioTarget.to(`user:${call.callerId}`).to(`user:${call.receiverId}`) as any).emit(event, payload);
+  };
+  const emitToAuthorizedGroupParticipants = async <E extends keyof ServerToClientEvents>(
+    call: GroupCallRecord,
+    event: E,
+    payload: Parameters<ServerToClientEvents[E]>[0]
+  ) => {
+    const members = await authAdapter.getGroupConversationParticipants?.(call.conversationId) ?? [];
+    const memberIds = new Set(members.map((member) => member.id));
+    for (const participant of call.participants) {
+      if (memberIds.has(participant.id)) {
+        (ioTarget.to(`user:${participant.id}`) as any).emit(event, payload);
+      }
+    }
   };
 
   callService.setCallbacks({
@@ -153,10 +204,41 @@ export function attachCallSignaling(deps: {
     }
     ack({ ok: false, error: "Signalling error occurred", code: "INVALID_STATE" });
   };
+  const handleGroupErrorAck = (
+    ack: ((res: GroupCallAckResponse) => void) | undefined,
+    err: unknown
+  ) => {
+    if (!ack) return;
+    if (err instanceof GroupCallServiceError) {
+      ack({ ok: false, error: err.message, code: err.code });
+    } else if (err instanceof z.ZodError) {
+      ack({ ok: false, error: "Invalid group call payload", code: "VALIDATION_ERROR" });
+    } else {
+      ack({ ok: false, error: "Group call request failed", code: "INVALID_STATE" });
+    }
+  };
+  const groupRoom = (callId: string) => `group-call:${callId}`;
+  const registerGroupSocket = (callId: string, userId: string, socketId: string) => {
+    const participants = groupCallSocketUsers.get(callId) ?? new Map<string, Set<string>>();
+    const sockets = participants.get(userId) ?? new Set<string>();
+    sockets.add(socketId);
+    participants.set(userId, sockets);
+    groupCallSocketUsers.set(callId, participants);
+  };
+  const unregisterGroupSocket = (callId: string, userId: string, socketId: string) => {
+    const participants = groupCallSocketUsers.get(callId);
+    const sockets = participants?.get(userId);
+    sockets?.delete(socketId);
+    if (sockets?.size) return false;
+    participants?.delete(userId);
+    if (participants?.size === 0) groupCallSocketUsers.delete(callId);
+    return true;
+  };
 
   ioTarget.on("connection", async (socket: TypedSocket) => {
     const user = socket.data.user as CallParticipantProfile;
     const uid = user.id;
+    const joinedGroupCalls = new Set<string>();
     socket.join(`user:${uid}`);
 
     const set = userSockets.get(uid) ?? new Set<string>();
@@ -439,7 +521,166 @@ export function attachCallSignaling(deps: {
       }
     });
 
+    socket.on(SOCKET_EVENTS.GROUP_CALL_START, async (rawPayload, ack) => {
+      try {
+        const payload = groupStartSchema.parse(rawPayload);
+        const call = await groupCallService.start(payload.conversationId, user, payload.callType);
+        await socket.join(groupRoom(call.callId));
+        joinedGroupCalls.add(call.callId);
+        registerGroupSocket(call.callId, uid, socket.id);
+        ack?.({ ok: true, call });
+        await emitToAuthorizedGroupParticipants(call, SOCKET_EVENTS.GROUP_CALL_UPDATED, { call });
+        const members = await authAdapter.getGroupConversationParticipants?.(payload.conversationId) ?? [];
+        for (const member of members) {
+          if (member.id === uid) continue;
+          (ioTarget.to(`user:${member.id}`) as any).emit(SOCKET_EVENTS.GROUP_CALL_INVITE, {
+            callId: call.callId,
+            conversationId: call.conversationId,
+            caller: user,
+            callType: call.callType,
+          });
+        }
+      } catch (err) {
+        handleGroupErrorAck(ack, err);
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.GROUP_CALL_FIND_ACTIVE, async (rawPayload, ack) => {
+      try {
+        const { conversationId } = groupConversationSchema.parse(rawPayload);
+        const call = await groupCallService.findActive(conversationId, uid);
+        ack?.({ ok: true, ...(call ? { call } : {}) });
+      } catch (err) {
+        handleGroupErrorAck(ack, err);
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.GROUP_CALL_JOIN, async (rawPayload, ack) => {
+      try {
+        const { callId } = groupCallIdSchema.parse(rawPayload);
+        const call = await groupCallService.join(callId, uid);
+        await socket.join(groupRoom(callId));
+        joinedGroupCalls.add(callId);
+        registerGroupSocket(callId, uid, socket.id);
+        ack?.({ ok: true, call });
+        await emitToAuthorizedGroupParticipants(call, SOCKET_EVENTS.GROUP_CALL_UPDATED, { call });
+      } catch (err) {
+        handleGroupErrorAck(ack, err);
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.GROUP_CALL_LEAVE, async (rawPayload) => {
+      try {
+        const { callId } = groupCallIdSchema.parse(rawPayload);
+        joinedGroupCalls.delete(callId);
+        await socket.leave(groupRoom(callId));
+        if (!unregisterGroupSocket(callId, uid, socket.id)) return;
+        const call = await groupCallService.leave(callId, uid);
+        if (call.status === "ENDED") {
+          await emitToAuthorizedGroupParticipants(call, SOCKET_EVENTS.GROUP_CALL_ENDED, {
+            callId,
+            conversationId: call.conversationId,
+          });
+          await emitToAuthorizedGroupParticipants(call, SOCKET_EVENTS.GROUP_CALL_UPDATED, { call });
+        } else {
+          await emitToAuthorizedGroupParticipants(call, SOCKET_EVENTS.GROUP_CALL_UPDATED, { call });
+        }
+      } catch {
+        // Ignore invalid or stale leave events.
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.GROUP_CALL_HAND_RAISE, async (rawPayload) => {
+      try {
+        const payload = handRaiseSchema.parse(rawPayload);
+        const call = await groupCallService.setHandRaised(payload.callId, uid, payload.handRaised);
+        await emitToAuthorizedGroupParticipants(call, SOCKET_EVENTS.GROUP_CALL_UPDATED, { call });
+      } catch {
+        // Ignore invalid hand-raise updates.
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.GROUP_CALL_REACTION, async (rawPayload) => {
+      try {
+        const payload = groupReactionSchema.parse(rawPayload);
+        const call = await groupCallService.sendReaction(payload.callId, uid, payload.reaction as GroupCallReaction);
+        if (!call) return;
+        await emitToAuthorizedGroupParticipants(call, SOCKET_EVENTS.GROUP_CALL_REACTION, {
+          callId: payload.callId,
+          userId: uid,
+          reaction: payload.reaction,
+        });
+      } catch {
+        // Ignore invalid reactions and unauthorized senders.
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.GROUP_CALL_MESSAGE, async (rawPayload, ack) => {
+      try {
+        const payload = groupMessageSchema.parse(rawPayload);
+        const result = await groupCallService.sendMessage(payload.callId, user, payload.text);
+        ack?.({ ok: true, call: result.call });
+        await emitToAuthorizedGroupParticipants(result.call, SOCKET_EVENTS.GROUP_CALL_MESSAGE, {
+          callId: payload.callId,
+          message: result.message,
+        });
+      } catch (err) {
+        handleGroupErrorAck(ack, err);
+      }
+    });
+
+    const relayGroupDescription = async (
+      event: typeof SOCKET_EVENTS.GROUP_CALL_OFFER | typeof SOCKET_EVENTS.GROUP_CALL_ANSWER,
+      rawPayload: unknown,
+      ack?: (res: GroupCallAckResponse) => void
+    ) => {
+      try {
+        const payload = groupDescriptionSchema.parse(rawPayload);
+        await groupCallService.validateSignal(payload.callId, uid, payload.targetUserId);
+        (ioTarget.to(`user:${payload.targetUserId}`) as any).emit(event, {
+          callId: payload.callId,
+          fromUserId: uid,
+          sdp: payload.sdp,
+        });
+        ack?.({ ok: true });
+      } catch (err) {
+        handleGroupErrorAck(ack, err);
+      }
+    };
+    const relayGroupIce = async (rawPayload: unknown, ack?: (res: GroupCallAckResponse) => void) => {
+      try {
+        const payload = groupIceSchema.parse(rawPayload);
+        await groupCallService.validateSignal(payload.callId, uid, payload.targetUserId);
+        (ioTarget.to(`user:${payload.targetUserId}`) as any).emit(SOCKET_EVENTS.GROUP_CALL_ICE_CANDIDATE, {
+          callId: payload.callId,
+          fromUserId: uid,
+          candidate: payload.candidate,
+        });
+        ack?.({ ok: true });
+      } catch (err) {
+        handleGroupErrorAck(ack, err);
+      }
+    };
+    socket.on(SOCKET_EVENTS.GROUP_CALL_OFFER, (payload, ack) =>
+      void relayGroupDescription(SOCKET_EVENTS.GROUP_CALL_OFFER, payload, ack));
+    socket.on(SOCKET_EVENTS.GROUP_CALL_ANSWER, (payload, ack) =>
+      void relayGroupDescription(SOCKET_EVENTS.GROUP_CALL_ANSWER, payload, ack));
+    socket.on(SOCKET_EVENTS.GROUP_CALL_ICE_CANDIDATE, (payload, ack) => void relayGroupIce(payload, ack));
+
     socket.on("disconnect", () => {
+      for (const callId of joinedGroupCalls) {
+        if (unregisterGroupSocket(callId, uid, socket.id)) {
+          void groupCallService.leave(callId, uid).then((call) => {
+            if (call.status === "ENDED") {
+              return emitToAuthorizedGroupParticipants(call, SOCKET_EVENTS.GROUP_CALL_ENDED, {
+                callId,
+                conversationId: call.conversationId,
+              });
+            }
+            return emitToAuthorizedGroupParticipants(call, SOCKET_EVENTS.GROUP_CALL_UPDATED, { call });
+          }).catch(() => {});
+        }
+      }
       const current = userSockets.get(uid);
       if (current) {
         current.delete(socket.id);

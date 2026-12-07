@@ -12,6 +12,9 @@ export interface CallingAuthAdapter {
     cookieHeader?: string;
   }) => Promise<CallParticipantProfile | null>;
   getParticipantProfile: (userId: string) => Promise<CallParticipantProfile | null>;
+  getGroupConversationParticipants?: (
+    conversationId: string
+  ) => Promise<CallParticipantProfile[] | null>;
 }
 
 export type AuthedCallRequest = Request & {

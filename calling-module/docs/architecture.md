@@ -29,6 +29,10 @@ The **Audio & Video Calling Module** is a self-contained, workspace-isolated Typ
 +-------------------------------------------------------------------+
 ```
 
+Group calls use a separate `GroupCallModel` and server-authoritative `GroupCallService`. The CipherChat auth adapter looks up current conversation membership before creating a room, joining, relaying mesh SDP/ICE, changing hand state, reacting, or sending in-call chat. Membership changes and joins/leaves are persisted; the MongoDB room-size condition enforces the four-participant maximum atomically. Group-call chat remains attached to its call record instead of entering ordinary conversation history.
+
+The client uses a dedicated peer connection per remote participant. This MVP deliberately caps each mesh room at four people total (caller included): peer connections and media uplink grow quadratically. No host-only controls are implemented; each joined member has the same leave, hand-raise, reaction, and chat abilities.
+
 ## 2. Core Architectural Separation
 1. **Shared Contracts (`shared/`)**: Single source of truth for the 14-state Call FSM (`CALL_STATES`, `ALLOWED_CALL_TRANSITIONS`), Socket.IO event names/payloads (`SOCKET_EVENTS`), and adapter interfaces (`CallAuthAdapter`, `CallParticipantProfile`, `CallRecord`).
 2. **Authoritative Backend (`server/`)**:

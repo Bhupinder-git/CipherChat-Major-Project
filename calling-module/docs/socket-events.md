@@ -18,6 +18,15 @@ Defined strictly in `shared/src/events/socketEvents.ts` (`SOCKET_EVENTS`). Every
 | `call:ice-candidate` | `{ callId, targetUserId, candidate }` | `{ ok, error? }` | Validates caller<->receiver pair & non-terminal call; relays to `user:<targetUserId>` |
 | `call:connected` | `{ callId }` | `{ ok, call?, error? }` | Participant-only. Transitions `CONNECTING \| RECONNECTING -> CONNECTED` |
 | `call:media-state` | `{ callId, micMuted, cameraEnabled }` | — | Relays mute/camera toggle badges to remote participant |
+| `group-call:start` | `{ conversationId, callType }` | `{ ok, call?, code?, error? }` | Requires current conversation membership; creates a mesh call with caller as participant |
+| `group-call:find-active` | `{ conversationId }` | `{ ok, call?, code?, error? }` | Requires current conversation membership; nonparticipants receive room metadata with in-call messages omitted |
+| `group-call:join` | `{ callId }` | `{ ok, call?, code?, error? }` | Requires current conversation membership; atomically enforces 4 total participants (caller included), otherwise returns `ROOM_FULL` |
+| `group-call:leave` | `{ callId }` | — | Active participant leaves; no participant has host/forced-end privileges |
+| `group-call:hand-raise` | `{ callId, handRaised }` | — | Current conversation member and active participant only |
+| `group-call:reaction` | `{ callId, reaction }` | — | Current participant only; allowlisted quick reactions are delivered to authorized participants |
+| `group-call:message` | `{ callId, text }` | `{ ok, call?, code?, error? }` | Current participant only; saved only with the call record and delivered only to authorized participants |
+| `group-call:offer` / `group-call:answer` | `{ callId, targetUserId, sdp }` | `{ ok, code?, error? }` | Both sender and target must be active call participants and current conversation members |
+| `group-call:ice-candidate` | `{ callId, targetUserId, candidate }` | `{ ok, code?, error? }` | Same participant and current membership checks as SDP relay |
 
 ## Server -> Client Events
 
@@ -38,3 +47,11 @@ Defined strictly in `shared/src/events/socketEvents.ts` (`SOCKET_EVENTS`). Every
 | `call:ice-candidate` | `{ callId, fromUserId, candidate }` | Relayed ICE candidate |
 | `call:media-state` | `{ callId, userId, micMuted, cameraEnabled }` | Remote peer mic/camera UI badge sync |
 | `presence:list` / `presence:update` | `{ onlineUserIds }` / `{ userId, online }` | Standalone/namespace user reachability status |
+| `group-call:invite` | `{ callId, conversationId, caller, callType }` | Sent to current group members when a call starts |
+| `group-call:updated` | `{ call }` | Server-authoritative participant and raised-hand state; sent only to joined participants still in the group |
+| `group-call:ended` | `{ callId, conversationId }` | Sent when an empty room transitions to ended |
+| `group-call:reaction` | `{ callId, userId, reaction }` | Ephemeral quick reaction; sent only to current participants |
+| `group-call:message` | `{ callId, message }` | In-call chat item; sent only to current participants |
+| `group-call:offer` / `group-call:answer` / `group-call:ice-candidate` | `{ callId, fromUserId, sdp \| candidate }` | Mesh negotiation relayed only to an authorized active participant |
+
+Group mesh is an MVP for **at most four total participants** because every peer connects to every other peer; it is not a production-scale conferencing design.

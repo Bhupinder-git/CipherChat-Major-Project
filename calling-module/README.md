@@ -5,11 +5,14 @@ Self-contained WebRTC + Socket.IO + Express + MongoDB + React/TypeScript calling
 From the repository root, `npm run dev`, `npm run build`, and `npm run typecheck` include the integrated calling module. CipherChat displays audio and video call controls in one-to-one chat headers; incoming calls render globally for authenticated users.
 
 ## Features
-- **One-to-One Audio & Video Calls**: Real peer-to-peer WebRTC media (`getUserMedia`, `RTCPeerConnection`), STUN/TURN configuration, incoming/outgoing/active/ended/history screens.
+- **One-to-One and Small-Group Calls**: Peer-to-peer WebRTC audio/video, STUN/TURN configuration, and in-chat group calling with participant tiles, hand raise, quick reactions, and call-only chat.
 - **Authoritative Call State Machine**: 14-state server-validated FSM (`IDLE`, `INITIATING`, `RINGING`, `INCOMING`, `ACCEPTING`, `CONNECTING`, `CONNECTED`, `RECONNECTING`, `REJECTED`, `BUSY`, `MISSED`, `CANCELLED`, `ENDED`, `FAILED`).
 - **Media & Call Controls**: Microphone mute/unmute, camera enable/disable, live mic & camera device switching (`replaceTrack`), movable PiP local self-view, fullscreen mode, connection quality stats, and live duration timer.
 - **Resilience & Signalling Guards**: Pre-`setRemoteDescription` ICE candidate buffering, automatic `iceRestart` recovery, socket disconnect grace period (`CALL_RECONNECT_GRACE_MS`), ring timeout (`CALL_RING_TIMEOUT_MS` -> `MISSED`), idempotent initiation (`clientRequestId`), and per-user initiation rate limiting.
 - **Host Integration Ready**: Backend `CallingAuthAdapter` and frontend `<CallingProvider authAdapter={...}>` exposing `startAudioCall(user)` and `startVideoCall(user)`.
+
+## Group Mesh MVP Limit
+Group calling uses a peer-to-peer mesh: every participant maintains a WebRTC connection with every other participant. Rooms are capped at **4 total participants, including the caller**; the server rejects additional joins with an explicit room-full response. This intentional MVP cap limits the mesh's quadratic bandwidth and CPU growth. It is not a production-scale conferencing design; larger rooms require an SFU architecture and operational capacity testing. In-call chat is stored with its call record and delivered only to currently authorized call participants; it is not added to the conversation's normal message history. There are no host/moderator powers.
 
 ## Quick Start (Standalone Mode)
 ```bash
