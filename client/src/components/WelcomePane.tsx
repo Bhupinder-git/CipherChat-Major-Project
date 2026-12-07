@@ -1,4 +1,4 @@
-import { ChevronLeft, Search, Sparkles, Users } from "lucide-react";
+import { ChevronLeft, MessageCircle, Search, Users } from "lucide-react";
 
 export function WelcomePane({
   onSearch,
@@ -25,7 +25,7 @@ export function WelcomePane({
 
       <div className="glass-card rounded-window p-space-6 sm:p-space-8 max-w-[420px] flex flex-col items-center gap-space-4">
         <div className="w-16 h-16 rounded-bubble bg-light-primary/15 dark:bg-dark-primary/20 text-light-primary dark:text-dark-primary flex items-center justify-center">
-          <Sparkles className="w-7 h-7" aria-hidden="true" />
+          <MessageCircle className="w-7 h-7" aria-hidden="true" />
         </div>
         <div>
           <p className="font-mono text-caption-sm uppercase tracking-widest text-light-text-tertiary dark:text-dark-text-tertiary">

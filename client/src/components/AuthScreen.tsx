@@ -88,13 +88,13 @@ export function AuthScreen({ onAuthenticated }: { onAuthenticated: (user: Public
   };
 
   return (
-    <main className="min-h-[100dvh] w-full flex flex-col items-center justify-center p-space-4 sm:p-space-6 relative overflow-hidden">
+    <main className="min-h-[100dvh] w-full flex flex-col items-center justify-center bg-light-surface dark:bg-dark-surface p-space-4 sm:p-space-6">
       <div className="fixed top-space-4 right-space-4 z-20">
         <button
           type="button"
           onClick={() => setThemeChoice(resolvedTheme === "dark" ? "light" : "dark")}
           aria-label={`Switch to ${resolvedTheme === "dark" ? "light" : "dark"} mode`}
-          className="glass-card px-space-3 py-space-2 rounded-pill flex items-center gap-space-2 text-caption-sm font-medium text-light-on-surface dark:text-dark-on-surface hover:bg-black/5 dark:hover:bg-white/10 transition-transform duration-snappy active:scale-[0.97]"
+          className="glass-card px-space-3 py-space-2 rounded-input flex items-center gap-space-2 text-caption-sm font-medium text-light-on-surface dark:text-dark-on-surface hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
         >
           {resolvedTheme === "dark" ? (
             <Sun className="w-4 h-4 text-warning" aria-hidden="true" />
@@ -105,18 +105,9 @@ export function AuthScreen({ onAuthenticated }: { onAuthenticated: (user: Public
         </button>
       </div>
 
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed -top-36 -left-32 w-[26rem] h-[26rem] rounded-pill bg-light-primary/20 dark:bg-dark-primary/20 blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed -bottom-36 -right-32 w-[26rem] h-[26rem] rounded-pill bg-air-force-blue/25 dark:bg-[#a83894]/25 blur-3xl"
-      />
-
-      <section className="glass-window rounded-window w-full max-w-[440px] p-space-6 sm:p-space-8 modal-enter theme-fade relative z-10">
+      <section className="auth-panel glass-window rounded-window w-full max-w-[420px] p-space-6 sm:p-space-8">
         <div className="flex items-center gap-space-3">
-          <div className="w-11 h-11 rounded-bubble bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center shadow-lg">
+          <div className="w-10 h-10 rounded-input border border-light-primary/20 dark:border-white/15 text-light-primary dark:text-dark-primary flex items-center justify-center">
             {view === "twofactor" || view === "forgot" || view === "reset" ? (
               <KeyRound className="w-5 h-5" aria-hidden="true" />
             ) : (
@@ -124,18 +115,14 @@ export function AuthScreen({ onAuthenticated }: { onAuthenticated: (user: Public
             )}
           </div>
           <div>
-            <p className="font-mono text-caption-sm uppercase tracking-widest text-light-text-tertiary dark:text-dark-text-tertiary">
-              CipherChat
-            </p>
-            <p className="text-caption-sm text-light-text-secondary dark:text-dark-text-secondary">
-              Private messaging
-            </p>
+            <p className="text-body-md font-semibold text-light-on-surface dark:text-dark-on-surface">CipherChat</p>
+            <p className="text-caption-sm text-light-text-secondary dark:text-dark-text-secondary">Private messaging</p>
           </div>
         </div>
 
         {view === "twofactor" ? (
           <>
-            <h1 className="font-title text-[26px] leading-[1.15] tracking-tight font-semibold text-light-on-surface dark:text-dark-on-surface mt-space-6">
+            <h1 className="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface mt-space-6">
               Two-Factor Verification
             </h1>
             <p className="text-secondary-md text-light-text-secondary dark:text-dark-text-secondary mt-space-2">
@@ -176,7 +163,7 @@ export function AuthScreen({ onAuthenticated }: { onAuthenticated: (user: Public
           </>
         ) : view === "forgot" ? (
           <>
-            <h1 className="font-title text-[26px] leading-[1.15] tracking-tight font-semibold text-light-on-surface dark:text-dark-on-surface mt-space-6">
+            <h1 className="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface mt-space-6">
               Reset your password
             </h1>
             <p className="text-secondary-md text-light-text-secondary dark:text-dark-text-secondary mt-space-2">
@@ -212,7 +199,7 @@ export function AuthScreen({ onAuthenticated }: { onAuthenticated: (user: Public
           </>
         ) : view === "reset" ? (
           <>
-            <h1 className="font-title text-[26px] leading-[1.15] tracking-tight font-semibold text-light-on-surface dark:text-dark-on-surface mt-space-6">
+            <h1 className="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface mt-space-6">
               Set new password
             </h1>
             <p className="text-secondary-md text-light-text-secondary dark:text-dark-text-secondary mt-space-2">
@@ -259,15 +246,12 @@ export function AuthScreen({ onAuthenticated }: { onAuthenticated: (user: Public
           </>
         ) : (
           <>
-            <h1 className="font-title text-[28px] sm:text-[32px] leading-[1.15] tracking-tight font-semibold text-light-on-surface dark:text-dark-on-surface mt-space-6">
-              {register ? "Make space for" : "Messages, made"}
-              <span className="block text-light-primary dark:text-dark-primary">
-                {register ? "what matters." : "more human."}
-              </span>
+            <h1 className="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface mt-space-6">
+              {register ? "Create your account" : "Sign in"}
             </h1>
 
             <p className="text-secondary-md text-light-text-secondary dark:text-dark-text-secondary mt-space-2">
-              A quiet, considered place for conversations that stay between you.
+              {register ? "Enter your details to get started." : "Use your account to continue to your messages."}
             </p>
 
             <form
@@ -323,7 +307,7 @@ export function AuthScreen({ onAuthenticated }: { onAuthenticated: (user: Public
                 disabled={busy}
                 className="mt-space-1 min-h-[44px] w-full px-space-4 py-space-3 rounded-input bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-body-md flex items-center justify-between transition-transform duration-snappy ease-snappy hover:opacity-95 active:scale-[0.98] disabled:opacity-60"
               >
-                <span>{busy ? "Working…" : register ? "Create account" : "Enter CipherChat"}</span>
+                <span>{busy ? (register ? "Creating account…" : "Signing in…") : register ? "Create account" : "Sign in"}</span>
                 {busy ? (
                   <LoaderCircle className="w-5 h-5 animate-spin" aria-hidden="true" />
                 ) : (

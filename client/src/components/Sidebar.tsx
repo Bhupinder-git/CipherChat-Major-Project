@@ -8,6 +8,7 @@ import {
   MessageSquare,
   MoreHorizontal,
   Pin,
+  Phone,
   Plus,
   Search,
   Settings,
@@ -18,6 +19,7 @@ import {
 import type { ConversationSummary, PublicUser, SearchMessageResult } from "@cipherchat/shared";
 import { Avatar } from "./Avatar";
 import { useTheme, type ThemeChoice } from "../context/ThemeContext";
+import type { AppSection } from "./MobileBottomNav";
 import { api, formatConversationTimestamp } from "../lib/api";
 
 export type ConnectionStatus = "connecting" | "connected" | "offline";
@@ -43,6 +45,8 @@ export function Sidebar({
   onJumpToMessage,
   onOpenGroupModal,
   onOpenSettings,
+  section,
+  onSelectSection,
   searchRef,
 }: {
   user: PublicUser;
@@ -65,6 +69,8 @@ export function Sidebar({
   onJumpToMessage?: (conversationId: string, messageId: string) => void;
   onOpenGroupModal: () => void;
   onOpenSettings: () => void;
+  section: AppSection;
+  onSelectSection: (section: AppSection) => void;
   searchRef: React.RefObject<HTMLInputElement>;
 }) {
   const { themeChoice, setThemeChoice } = useTheme();
@@ -262,6 +268,32 @@ export function Sidebar({
               )}
             </div>
           </header>
+
+          <nav
+            aria-label="Workspace sections"
+            className="hidden md:grid grid-cols-2 gap-1 rounded-input bg-black/5 dark:bg-white/5 p-1 shrink-0"
+          >
+            {(["chats", "calls"] as const).map((item) => {
+              const active = section === item;
+              const Icon = item === "chats" ? MessageSquare : Phone;
+              return (
+                <button
+                  key={item}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => onSelectSection(item)}
+                  className={`min-h-[38px] rounded-input inline-flex items-center justify-center gap-space-2 text-secondary-md font-medium transition-colors ${
+                    active
+                      ? "bg-light-surface dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface shadow-sm"
+                      : "text-light-text-tertiary dark:text-dark-text-tertiary hover:bg-black/5 dark:hover:bg-white/5"
+                  }`}
+                >
+                  <Icon className="w-4 h-4" aria-hidden="true" />
+                  <span>{item === "chats" ? "Chats" : "Calls"}</span>
+                </button>
+              );
+            })}
+          </nav>
 
           {/* Search Field (Cmd/Ctrl + K) */}
           <div className="relative shrink-0">

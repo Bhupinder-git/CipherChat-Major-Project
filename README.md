@@ -24,8 +24,11 @@ npm run typecheck
 npm run build
 npm --workspace client run test
 npm test
+npm run test:e2e:ui
 npm run test:e2e
 ```
+
+`test:e2e:ui` runs the mocked Calls navigation and responsive-layout checks without requiring MongoDB.
 
 ## Demonstration walkthrough
 

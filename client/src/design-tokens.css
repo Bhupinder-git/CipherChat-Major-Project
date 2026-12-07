@@ -34,39 +34,36 @@
 :root[data-theme="dark"],
 :root {
   color-scheme: dark;
-  --gc-accent: #1e90ff;
-  --gc-on-accent: #01161e;
-  --gc-bg-mesh: radial-gradient(circle at 12% 14%, rgba(30, 144, 255, 0.24) 0%, transparent 42%),
-    radial-gradient(circle at 86% 18%, rgba(168, 56, 148, 0.24) 0%, transparent 44%),
-    radial-gradient(circle at 72% 84%, rgba(46, 196, 182, 0.16) 0%, transparent 46%),
-    linear-gradient(145deg, #090b1d 0%, #12142b 52%, #19173b 100%);
+  --gc-accent: #8ab4f8;
+  --gc-on-accent: #111315;
+  --gc-bg-mesh: #111315;
 
-  --glass-window: rgba(18, 20, 43, 0.86);
-  --glass-sidebar: rgba(28, 32, 66, 0.65);
-  --glass-conversation: rgba(18, 20, 43, 0.78);
-  --glass-info: rgba(28, 32, 66, 0.55);
-  --glass-card: rgba(28, 32, 66, 0.85);
-  --glass-input: rgba(255, 255, 255, 0.08);
-  --surface-modal: #181c3a;
-  --surface-card: rgba(28, 32, 66, 0.85);
-  --glass-border: rgba(255, 255, 255, 0.12);
-  --glass-border-strong: rgba(255, 255, 255, 0.22);
-  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  --row-selected: rgba(255, 255, 255, 0.12);
-  --row-hover: rgba(255, 255, 255, 0.06);
-  --bubble-received: rgba(255, 255, 255, 0.14);
-  --bubble-sent: #1c2042;
-  --bubble-sent-border: rgba(30, 144, 255, 0.28);
-  --window-shadow: 0 28px 80px rgba(3, 5, 16, 0.55), 0 8px 24px rgba(3, 5, 16, 0.32);
-  --card-shadow: 0 10px 30px rgba(4, 6, 20, 0.28);
-  --avatar-ring: rgba(30, 144, 255, 0.35);
-  --scrim: rgba(9, 11, 26, 0.65);
+  --glass-window: #191b1e;
+  --glass-sidebar: #17191c;
+  --glass-conversation: #111315;
+  --glass-info: #17191c;
+  --glass-card: #1e2023;
+  --glass-input: #111315;
+  --surface-modal: #1e2023;
+  --surface-card: #1e2023;
+  --glass-border: rgba(255, 255, 255, 0.1);
+  --glass-border-strong: rgba(255, 255, 255, 0.16);
+  --glass-highlight: none;
+  --row-selected: #292d32;
+  --row-hover: #202327;
+  --bubble-received: #25282c;
+  --bubble-sent: #25364a;
+  --bubble-sent-border: rgba(138, 180, 248, 0.2);
+  --window-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
+  --card-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+  --avatar-ring: rgba(138, 180, 248, 0.3);
+  --scrim: rgba(0, 0, 0, 0.6);
 
-  --ghost-surface: rgba(88, 63, 153, 0.32);
-  --ghost-surface-hover: rgba(108, 79, 184, 0.44);
-  --ghost-border: rgba(186, 165, 255, 0.28);
+  --ghost-surface: #25282c;
+  --ghost-surface-hover: #30343a;
+  --ghost-border: rgba(255, 255, 255, 0.14);
   --ghost-text: #f2f4f8;
-  --ghost-muted: #c8c1ea;
+  --ghost-muted: #b0b6bf;
 }
 
 :root[data-theme="light"] {
@@ -119,11 +116,11 @@
 
 @media (prefers-reduced-transparency: reduce) {
   :root[data-theme="dark"] {
-    --glass-window: #12142b;
-    --glass-sidebar: #1c2042;
-    --glass-conversation: #12142b;
-    --glass-info: #1c2042;
-    --glass-card: #1c2042;
+    --glass-window: #191b1e;
+    --glass-sidebar: #17191c;
+    --glass-conversation: #111315;
+    --glass-info: #17191c;
+    --glass-card: #1e2023;
   }
   :root[data-theme="light"] {
     --glass-window: #eff6e0;
