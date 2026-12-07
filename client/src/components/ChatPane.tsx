@@ -208,8 +208,10 @@ export function ChatPane({
       .then(({ data }) => {
         if (active) setCallActivities(data.activities);
       })
-      .catch(() => {
-        if (active) setCallActivities([]);
+      .catch((error: unknown) => {
+        if (!active) return;
+        setCallActivities([]);
+        toast.error(apiError(error));
       });
 
     return () => {
