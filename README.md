@@ -34,7 +34,7 @@ npm run test:e2e
 
 1. Register three accounts in separate browser profiles (e.g., Alice, Bob, Charlie).
 2. Search for Bob, start a 1-to-1 conversation, exchange messages, and observe typing indicators, Sent/Delivered/Read receipts, message editing, and delete-for-me / delete-for-everyone.
-3. Use the phone or video buttons in the 1-to-1 chat header to call Bob; accept the incoming call in Bob's session and verify microphone, camera, and end-call controls. Allow microphone/camera access in the browser.
+3. Use the phone or video buttons in the 1-to-1 chat header to call Bob; accept the incoming call in Bob's session and verify microphone, camera, screen sharing, local video pinning, and end-call controls. Allow microphone/camera access and choose a screen or window when prompted. Screen sharing is desktop-browser only; mobile browsers show a fallback message.
 4. Toggle Ghost Mode in a 1-to-1 chat, set expiry and view timer, send a secret, and open it once in Bob's session. Confirm refresh keeps it marked as opened and a second retrieval is rejected.
 5. Create a group with Bob and Charlie, send group messages, rename the group, and remove a member as the group admin.
 6. Open Settings (`... -> All Settings…`), switch between `Dark`, `Light`, and `System` themes, refresh the page to confirm persistence, and resize to mobile (`390×844`) to verify the responsive drawer and bottom navigation.
@@ -47,5 +47,6 @@ npm run test:e2e
 - Ghost Mode claims execute as a single atomic `findOneAndUpdate` conditional update (`status: "available"`, `expiresAt > now`, matching `recipientId`), and `consume` unsets the payload.
 - Ghost Mode is not end-to-end encryption and cannot prevent screenshots, screen recording, or manual copying in a browser.
 - File/media upload attachments are not implemented in this release.
+- Screen sharing requires a supported desktop browser and user permission; mobile browsers receive an explicit unsupported-device message.
 
 See [docs/architecture.md](docs/architecture.md), [docs/api-documentation.md](docs/api-documentation.md), [docs/security-audit.md](docs/security-audit.md), [docs/deployment-guide.md](docs/deployment-guide.md), and the test reports in `docs/`.

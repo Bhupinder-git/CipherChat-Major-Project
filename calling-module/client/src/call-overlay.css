@@ -78,6 +78,7 @@
 }
 
 .call-control:focus-visible,
+.call-secondary-control:focus-visible,
 .call-danger-button:focus-visible,
 .call-accept-button:focus-visible {
   outline: 2px solid var(--call-accent);
@@ -128,6 +129,69 @@
 .call-video--remote {
   object-fit: contain;
   background: var(--call-stage);
+}
+
+.call-video--local-main {
+  object-fit: cover;
+  background: var(--call-stage);
+}
+
+.call-video--screen-main {
+  object-fit: contain;
+  background: var(--call-stage);
+}
+
+.call-video-label {
+  position: absolute;
+  left: 0.5rem;
+  bottom: 0.5rem;
+  z-index: 1;
+  max-width: calc(100% - 3.5rem);
+  overflow: hidden;
+  padding: 0.2rem 0.45rem;
+  border-radius: 999px;
+  color: #fff;
+  background: rgba(8, 10, 25, 0.72);
+  font-size: 0.65rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.call-video-label--main {
+  left: 1rem;
+  bottom: 1rem;
+  font-size: 0.75rem;
+}
+
+.call-control-bar {
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+.call-main-control {
+  width: 3.5rem;
+  height: 3.5rem;
+}
+
+.call-secondary-control {
+  width: 2.875rem;
+  height: 2.875rem;
+  flex: 0 0 auto;
+  touch-action: manipulation;
+}
+
+.call-end-control {
+  width: 4rem;
+  height: 3.5rem;
+}
+
+.call-tile-control {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.35rem;
+  width: 2.25rem;
+  height: 2.25rem;
 }
 
 .call-avatar-image,
@@ -210,5 +274,54 @@
 @media (prefers-reduced-motion: reduce) {
   .ring-pulse {
     animation: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .call-overlay {
+    height: 100dvh;
+    padding: 0.5rem;
+    padding-top: max(0.5rem, env(safe-area-inset-top));
+  }
+
+  .call-overlay > header {
+    padding: 0.625rem;
+  }
+
+  .call-stage {
+    margin-top: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .call-control-bar {
+    gap: 0.5rem;
+    padding: 0.5rem;
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  }
+
+  .call-main-control {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .call-secondary-control {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .call-end-control {
+    width: 3.5rem;
+    height: 3rem;
+  }
+
+  .call-tile-control {
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+
+  .call-alert-warning {
+    bottom: 0.5rem;
+    left: 0.5rem;
+    max-width: min(14rem, calc(100% - 1rem));
   }
 }

@@ -12,6 +12,10 @@ export function useLocalMedia(manager: CallManager) {
     void manager.toggleCamera();
   }, [manager]);
 
+  const toggleScreenShare = useCallback(() => {
+    void manager.toggleScreenShare();
+  }, [manager]);
+
   const switchMicrophone = useCallback(
     (deviceId: string) => {
       void manager.switchMicrophone(deviceId);
@@ -34,6 +38,10 @@ export function useLocalMedia(manager: CallManager) {
     localStream: snap.localStream,
     micMuted: snap.micMuted,
     cameraEnabled: snap.cameraEnabled,
+    screenShareStream: snap.screenShareStream,
+    screenSharing: snap.screenSharing,
+    screenShareStarting: snap.screenShareStarting,
+    screenShareUnavailableReason: snap.screenShareUnavailableReason,
     mediaError: snap.mediaError,
     devices: {
       audioInputs: snap.audioInputs,
@@ -44,6 +52,7 @@ export function useLocalMedia(manager: CallManager) {
     selectedVideoInputId: snap.selectedVideoInputId,
     toggleMute,
     toggleCamera,
+    toggleScreenShare,
     switchMicrophone,
     switchCamera,
     refreshDevices,

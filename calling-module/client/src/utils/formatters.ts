@@ -48,6 +48,42 @@ export function mapMediaError(error: unknown, callType: CallType): string {
   return err?.message || "Unable to access audio/video hardware.";
 }
 
+export function isMobileBrowser(userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent): boolean {
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(userAgent);
+}
+
+export function getScreenShareUnavailableReason(
+  mediaDevices: { getDisplayMedia?: unknown } | null | undefined,
+  mobile = isMobileBrowser()
+): string | null {
+  if (mobile) {
+    return "Screen sharing isn't available in mobile browsers. Use a desktop browser to share your screen.";
+  }
+  if (typeof mediaDevices?.getDisplayMedia !== "function") {
+    return "Screen sharing isn't supported by this browser. Use a current desktop browser.";
+  }
+  return null;
+}
+
+export function mapScreenShareError(error: unknown): string {
+  const err = error as { name?: string; message?: string };
+  switch (err?.name) {
+    case "NotAllowedError":
+    case "PermissionDeniedError":
+      return "Screen sharing was denied or cancelled. Choose a screen or window and allow sharing to continue.";
+    case "NotFoundError":
+      return "No screen or window is available to share.";
+    case "NotReadableError":
+      return "The selected screen could not be shared. Close other capture tools and try again.";
+    case "SecurityError":
+      return "Screen sharing requires a secure page (HTTPS or localhost).";
+    case "TypeError":
+      return "Screen sharing isn't available in this browser or page context.";
+    default:
+      return err?.message || "Unable to start screen sharing. Check browser permissions and try again.";
+  }
+}
+
 export function describeTerminalStatus(status: CallStatus, duration: number): string {
   switch (status) {
     case "ENDED":

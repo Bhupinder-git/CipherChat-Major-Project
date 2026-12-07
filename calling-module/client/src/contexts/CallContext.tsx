@@ -97,6 +97,10 @@ export function CallingProvider({
           remoteStream={callApi.remoteStream}
           micMuted={callApi.micMuted}
           cameraEnabled={callApi.cameraEnabled}
+          screenShareStream={callApi.screenShareStream}
+          screenSharing={callApi.screenSharing}
+          screenShareStarting={callApi.screenShareStarting}
+          screenShareUnavailableReason={callApi.screenShareUnavailableReason}
           remoteMicMuted={callApi.remoteMicMuted}
           remoteCameraEnabled={callApi.remoteCameraEnabled}
           durationSeconds={callApi.durationSeconds}
@@ -109,6 +113,7 @@ export function CallingProvider({
           onToggleMute={callApi.toggleMute}
           onToggleHold={callApi.toggleHold}
           onToggleCamera={callApi.toggleCamera}
+          onToggleScreenShare={callApi.toggleScreenShare}
           onSwitchMicrophone={callApi.switchMicrophone}
           onSwitchCamera={callApi.switchCamera}
           onEndCall={() => void callApi.endCall("completed")}
