@@ -34,7 +34,9 @@ export function CallActivityCard({
   return (
     <article
       aria-label={`${activity.direction} ${outcome}`}
-      className="glass-card rounded-bubble px-space-3 py-space-2.5 flex items-center justify-between gap-space-3 max-w-md w-full self-center"
+      className={`glass-card rounded-bubble px-space-3 py-space-2.5 flex items-center justify-between gap-space-3 w-fit max-w-[85%] ${
+        activity.direction === "outgoing" ? "self-end" : "self-start"
+      }`}
     >
       <div className="flex items-center gap-space-2.5 min-w-0">
         <span className="w-10 h-10 rounded-pill bg-light-primary/10 dark:bg-dark-primary/20 text-light-primary dark:text-dark-primary inline-flex items-center justify-center shrink-0">

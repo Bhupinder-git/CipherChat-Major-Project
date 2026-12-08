@@ -22,6 +22,19 @@ describe("CallActivityCard", () => {
     expect(markup).toContain("Missed audio call");
     expect(markup).toContain('aria-label="Call back with audio"');
     expect(markup).toContain("min-w-12 min-h-12");
+    expect(markup).toContain("self-start");
+  });
+
+  it("aligns outgoing call activity with sent messages", () => {
+    const markup = renderToStaticMarkup(
+      <CallActivityCard
+        activity={{ ...missedCall, direction: "outgoing" }}
+        onCallback={() => {}}
+      />
+    );
+
+    expect(markup).toContain("self-end");
+    expect(markup).not.toContain("self-center");
   });
 
   it("includes duration for completed calls", () => {

@@ -576,7 +576,7 @@ export function ActiveCallView({
             <Users size={20} /><span>{participantCount}</span>
           </button>
           <button type="button" className="call-meeting-tool" aria-label="In-call chat" aria-pressed={panel === "chat"} title="In-call chat" onClick={() => togglePanel("chat")}><MessageSquare size={20} /></button>
-          <button type="button" className="call-meeting-tool" aria-label="Add person to call" title={canInvite ? "Add person" : "Call has reached its four-person limit"} disabled={!canInvite} onClick={() => { setPanel(null); setShowAddPerson((visible) => !visible); }}><Users size={20} /><span className="call-meeting-tool-plus">+</span></button>
+          <button type="button" className="call-meeting-tool call-meeting-add-member" aria-label="Add member to call" title={canInvite ? "Add member" : "Call has reached its four-person limit"} disabled={!canInvite} onClick={() => { setPanel(null); setShowAddPerson((visible) => !visible); }}><Users size={20} /><span className="call-meeting-tool-plus">+</span><span className="call-meeting-add-member-label">Add member</span></button>
         </div>
 
         <div className={`call-meeting-toolbar-cluster call-meeting-primary-tools ${call.callType === "AUDIO" && !cameraEnabled && !remoteCameraEnabled ? "call-audio-controls" : ""}`}>

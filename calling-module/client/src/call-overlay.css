@@ -1399,7 +1399,7 @@
   border-radius: 50%;
 }
 
-.call-meeting-tool span:not(.call-meeting-tool-plus) {
+.call-meeting-tool span:not(.call-meeting-tool-plus):not(.call-meeting-add-member-label) {
   position: absolute;
   right: -0.18rem;
   bottom: -0.18rem;
@@ -1451,6 +1451,10 @@
   bottom: 0.05rem;
   font-size: 0.8rem;
   font-weight: 700;
+}
+
+.call-meeting-add-member-label {
+  display: none;
 }
 
 .call-meeting-error,
@@ -1645,6 +1649,25 @@
   .call-meeting-tool {
     width: 2.55rem;
     height: 2.55rem;
+  }
+
+  .call-meeting-toolbar .call-meeting-tool.call-meeting-add-member {
+    width: auto;
+    min-width: max-content;
+    gap: 0.3rem;
+    padding: 0 0.55rem;
+    border-radius: 999px;
+  }
+
+  .call-meeting-add-member-label {
+    display: inline;
+    font-size: 0.63rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .call-meeting-add-member .call-meeting-tool-plus {
+    display: none;
   }
 
   .call-meeting-primary-tools {

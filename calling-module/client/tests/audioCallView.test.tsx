@@ -64,7 +64,8 @@ describe("one-to-one audio call interface", () => {
     expect(markup).toContain('aria-label="Share screen"');
     expect(markup).toContain('aria-label="Open in-call notes"');
     expect(markup).toContain('aria-label="Audio output settings"');
-    expect(markup).toContain('aria-label="Add person to call"');
+    expect(markup).toContain('aria-label="Add member to call"');
+    expect(markup).toContain("call-meeting-add-member-label");
     expect(markup).not.toContain("Keypad");
     expect(markup).toContain('aria-label="End call"');
     expect(markup).toContain("call-audio-controls");
