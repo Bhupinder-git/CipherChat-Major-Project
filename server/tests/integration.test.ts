@@ -1,11 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import mongoose from "mongoose";
+import crypto from "node:crypto";
 import { io as clientIo, type Socket } from "socket.io-client";
 import { app, httpServer } from "../src/index.js";
 import { AttachmentModel, ConversationModel, MessageModel, ReportModel, SessionModel, UserModel } from "../src/models.js";
 import { generateTotpCode } from "../src/security.js";
 import { deleteStoredFile } from "../src/storage.js";
+import { CallModel } from "@cipherchat-calling/server/integration";
 
 const TEST_MONGO_URI = process.env.TEST_MONGODB_URI ?? "mongodb://127.0.0.1:27017/cipherchat_test";
 
@@ -63,6 +65,56 @@ describe("CipherChat full-stack backend & Socket.IO integration", () => {
       extraHeaders: { origin: "https://attacker.example" },
       reconnection: false,
     });
+
+    it("returns persisted call activity only to members of the matching direct conversation", async () => {
+      const suffix = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+      const a = await registerAgent(suffix, "callsA");
+      const b = await registerAgent(suffix, "callsB");
+      const c = await registerAgent(suffix, "callsC");
+      const directAB = await a.agent.post("/api/conversations/direct").send({ userId: b.user.id });
+      const directAC = await a.agent.post("/api/conversations/direct").send({ userId: c.user.id });
+      expect(directAB.status).toBe(200);
+      expect(directAC.status).toBe(200);
+
+      await CallModel.create([
+        {
+          callId: crypto.randomUUID(),
+          callerId: a.user.id,
+          receiverId: b.user.id,
+          callType: "AUDIO",
+          status: "MISSED",
+          startedAt: new Date(),
+          endedAt: new Date(),
+          duration: 0,
+          endReason: "timeout",
+        },
+        {
+          callId: crypto.randomUUID(),
+          callerId: a.user.id,
+          receiverId: c.user.id,
+          callType: "VIDEO",
+          status: "ENDED",
+          startedAt: new Date(),
+          endedAt: new Date(),
+          duration: 45,
+          endReason: "completed",
+        },
+      ]);
+
+      const visibleToA = await a.agent.get(`/api/conversations/${directAB.body.conversation.id}/call-activities`);
+      expect(visibleToA.status).toBe(200);
+      expect(visibleToA.body.activities).toHaveLength(1);
+      expect(visibleToA.body.activities[0]).toMatchObject({
+        callType: "AUDIO",
+        outcome: "missed",
+        direction: "outgoing",
+        duration: 0,
+      });
+
+      const visibleToB = await b.agent.get(`/api/conversations/${directAB.body.conversation.id}/call-activities`);
+      expect(visibleToB.body.activities[0].direction).toBe("incoming");
+      expect((await c.agent.get(`/api/conversations/${directAB.body.conversation.id}/call-activities`)).status).toBe(403);
+    });
     try {
       await expect(waitForEvent(socket, "connect_error", 2000)).resolves.toBeDefined();
     } finally {
@@ -72,6 +124,9 @@ describe("CipherChat full-stack backend & Socket.IO integration", () => {
 
   afterAll(async () => {
     if (createdUserIds.length) {
+      await CallModel.deleteMany({
+        $or: [{ callerId: { $in: createdUserIds } }, { receiverId: { $in: createdUserIds } }],
+      });
       const convos = await ConversationModel.find({ participants: { $in: createdUserIds } }).select("_id").lean();
       const convoIds = convos.map((c) => c._id);
       if (convoIds.length) {

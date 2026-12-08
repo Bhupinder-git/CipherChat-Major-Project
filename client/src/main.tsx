@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Sparkles } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import toast, { Toaster } from "react-hot-toast";
 import { io, type Socket } from "socket.io-client";
 import { CallingProvider } from "@cipherchat-calling/client";
@@ -19,6 +19,7 @@ import { MobileBottomNav, type AppSection } from "./components/MobileBottomNav";
 import { GroupModal } from "./components/GroupModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { AppLockOverlay } from "./components/AppLockOverlay";
+import { CallHistoryView } from "../../calling-module/client/src/components/CallHistoryView";
 
 function App() {
   const [user, setUser] = useState<PublicUser | null>(null);
@@ -37,10 +38,8 @@ function App() {
       <ThemedToaster />
       {checking ? (
         <div className="min-h-[100dvh] flex flex-col items-center justify-center gap-space-3 text-light-text-secondary dark:text-dark-text-secondary">
-          <div className="glass-card rounded-pill p-space-4">
-            <Sparkles className="w-6 h-6 animate-pulse text-light-primary dark:text-dark-primary" aria-hidden="true" />
-          </div>
-          <span className="text-secondary-md font-medium">Opening your private space…</span>
+          <LoaderCircle className="w-5 h-5 animate-spin text-light-primary dark:text-dark-primary" aria-hidden="true" />
+          <span className="text-secondary-md font-medium">Checking your session…</span>
         </div>
       ) : user ? (
         <CallingProvider
@@ -75,7 +74,7 @@ function ThemedToaster() {
         style:
           resolvedTheme === "dark"
             ? {
-                background: "#1C2042",
+                background: "#1E2023",
                 color: "#F2F4F8",
                 border: "1px solid rgba(255,255,255,0.14)",
                 borderRadius: "14px",
@@ -524,6 +523,8 @@ function ChatApp({
     setSection(next);
     if (next === "chats") {
       setMobileOpen(true);
+    } else if (next === "calls") {
+      setMobileOpen(false);
     } else if (next === "contacts") {
       setMobileOpen(true);
       setTimeout(() => searchRef.current?.focus(), 60);
@@ -540,11 +541,13 @@ function ChatApp({
     setGroupOpen(true);
   };
 
+  const showInfoPanel = section === "chats" && Boolean(selected);
+
   return (
     <div className="min-h-[100dvh] w-full flex items-center justify-center md:p-space-3 xl:p-space-4">
       <div
         className={`glass-window w-full max-w-[1440px] h-[100dvh] md:h-[min(920px,calc(100dvh-24px))] md:rounded-window grid grid-cols-1 md:grid-cols-[276px_1fr] ${
-          selected ? "xl:grid-cols-[276px_1fr_296px]" : "xl:grid-cols-[276px_1fr]"
+          showInfoPanel ? "xl:grid-cols-[276px_1fr_296px]" : "xl:grid-cols-[276px_1fr]"
         } overflow-hidden relative theme-fade`}
       >
         <Sidebar
@@ -568,11 +571,28 @@ function ChatApp({
           onJumpToMessage={jumpToMessage}
           onOpenGroupModal={() => openGroupModalWith()}
           onOpenSettings={() => setSettingsOpen(true)}
+          section={section}
+          onSelectSection={(next) => {
+            setSection(next);
+            setMobileOpen(false);
+          }}
           searchRef={searchRef}
         />
 
         <main className="flex flex-col min-w-0 min-h-0 h-full overflow-hidden">
-          {selected ? (
+          {section === "calls" ? (
+            <div className="flex-1 min-h-0 overflow-y-auto glass-scroll p-space-4 sm:p-space-6">
+              <header className="max-w-3xl mx-auto mb-space-4 sm:mb-space-6">
+                <h1 className="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface">Calls</h1>
+                <p className="text-secondary-md text-light-text-secondary dark:text-dark-text-secondary mt-space-1">
+                  Recent incoming, outgoing, and missed calls.
+                </p>
+              </header>
+              <div className="max-w-3xl mx-auto">
+                <CallHistoryView />
+              </div>
+            </div>
+          ) : selected ? (
             <ChatPane
               conversation={selected}
               conversations={conversations}
@@ -615,7 +635,7 @@ function ChatApp({
           <MobileBottomNav section={section} onSelect={handleBottomSection} />
         </main>
 
-        {selected && (
+        {showInfoPanel && selected && (
           <InfoPanel
             conversation={selected}
             currentUser={user}

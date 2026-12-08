@@ -1,6 +1,6 @@
-import { MessageCircle, Search, Settings, Users } from "lucide-react";
+import { MessageCircle, Phone, Search, Settings, Users } from "lucide-react";
 
-export type AppSection = "chats" | "contacts" | "groups" | "settings";
+export type AppSection = "chats" | "calls" | "contacts" | "groups" | "settings";
 
 export function MobileBottomNav({
   section,
@@ -11,6 +11,7 @@ export function MobileBottomNav({
 }) {
   const items: Array<{ key: AppSection; label: string; Icon: typeof MessageCircle }> = [
     { key: "chats", label: "Chats", Icon: MessageCircle },
+    { key: "calls", label: "Calls", Icon: Phone },
     { key: "contacts", label: "People", Icon: Search },
     { key: "groups", label: "Groups", Icon: Users },
     { key: "settings", label: "Settings", Icon: Settings },
@@ -19,7 +20,7 @@ export function MobileBottomNav({
   return (
     <nav
       aria-label="Primary navigation"
-      className="bottom-nav md:hidden grid grid-cols-4 border-t border-ink-black/10 dark:border-white/10 glass-sidebar px-space-2 py-space-1 shrink-0"
+      className="bottom-nav md:hidden grid grid-cols-5 border-t border-ink-black/10 dark:border-white/10 glass-sidebar px-space-1 sm:px-space-2 py-space-1 shrink-0"
     >
       {items.map(({ key, label, Icon }) => {
         const active = section === key;

@@ -127,6 +127,32 @@ button:disabled {
   background: var(--ghost-surface-hover);
 }
 
+:root[data-theme="dark"] .glass-window,
+:root[data-theme="dark"] .glass-sidebar,
+:root[data-theme="dark"] .glass-info,
+:root[data-theme="dark"] .glass-card,
+:root[data-theme="dark"] .surface-modal,
+:root[data-theme="dark"] .modal-scrim {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-theme="dark"] input,
+:root[data-theme="dark"] textarea,
+:root[data-theme="dark"] select {
+  color-scheme: dark;
+}
+
+:root[data-theme="dark"] .auth-panel input {
+  background-color: #111315;
+  border-color: #34383d;
+}
+
+:root[data-theme="dark"] .auth-panel input:focus {
+  border-color: #8ab4f8;
+  box-shadow: 0 0 0 2px rgba(138, 180, 248, 0.18);
+}
+
 @layer components {
   .ui-btn {
     @apply inline-flex items-center justify-center rounded-input font-semibold transition-all duration-snappy ease-snappy active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary/50 dark:focus-visible:ring-dark-primary/60 disabled:opacity-50;

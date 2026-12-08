@@ -14,6 +14,7 @@ export interface CallDoc {
   duration: number;
   endedBy?: string;
   endReason?: CallEndReason;
+  heldBy?: string;
   callerSnapshot?: { id: string; displayName: string; avatarUrl?: string };
   receiverSnapshot?: { id: string; displayName: string; avatarUrl?: string };
   createdAt: Date;
@@ -41,6 +42,7 @@ const callSchema = new Schema<CallDoc>(
     endedAt: { type: Date },
     duration: { type: Number, required: true, default: 0, min: 0 },
     endedBy: { type: String },
+    heldBy: { type: String },
     endReason: {
       type: String,
       enum: ["completed", "rejected", "busy", "missed", "timeout", "cancelled", "disconnect", "error"],

@@ -7,5 +7,11 @@ describe("CipherChat calling integration", () => {
     const response = await request(app).get("/api/calls/active");
     expect(response.status).toBe(401);
     expect(response.body.error).toBe("Authentication required");
+
+    const activityResponse = await request(app).get(
+      "/api/conversations/507f1f77bcf86cd799439011/call-activities"
+    );
+    expect(activityResponse.status).toBe(401);
+    expect(activityResponse.body.error).toBe("Authentication required");
   });
 });

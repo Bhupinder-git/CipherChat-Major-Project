@@ -53,8 +53,8 @@ export function Avatar({
       <span
         className={`w-full h-full rounded-pill overflow-hidden flex items-center justify-center font-semibold border border-ink-black/10 dark:border-white/15 ${
           isGroup
-            ? "bg-gradient-to-br from-light-primary to-air-force-blue dark:from-dark-primary dark:to-[#5b4ce0] text-light-on-primary dark:text-white"
-            : "bg-gradient-to-br from-dark-teal/85 to-air-force-blue dark:from-[#2b3258] dark:to-[#5b4ce0] text-beige dark:text-dark-on-surface"
+            ? "bg-gradient-to-br from-light-primary to-air-force-blue dark:bg-none dark:bg-dark-secondary dark:text-dark-on-secondary"
+            : "bg-gradient-to-br from-dark-teal/85 to-air-force-blue dark:bg-none dark:bg-dark-secondary dark:text-dark-on-surface"
         }`}
       >
         {showImage ? (

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo } from "react";
+import React, { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { CallAuthAdapter } from "@cipherchat-calling/shared";
 import { CallManager } from "../services/callManager";
 import { useCall } from "../hooks/useCall";
@@ -6,9 +6,13 @@ import { IncomingCallModal } from "../components/IncomingCallModal";
 import { OutgoingCallView } from "../components/OutgoingCallView";
 import { ActiveCallView } from "../components/ActiveCallView";
 import { CallEndedView } from "../components/CallEndedView";
+import { GroupCallView } from "../components/GroupCallView";
+import { GroupCallManager } from "../services/groupCallManager";
 
 type CallingContextValue = ReturnType<typeof useCall> & {
   currentUser: CallAuthAdapter["user"];
+  groupCallManager: GroupCallManager;
+  groupCall: ReturnType<GroupCallManager["getSnapshot"]>;
 };
 
 const CallingContext = createContext<CallingContextValue | null>(null);
@@ -35,6 +39,14 @@ export function CallingProvider({
       authAdapter.socketNamespace,
     ]
   );
+  const groupCallManager = useMemo(() => new GroupCallManager(authAdapter), [
+    authAdapter.user.id,
+    authAdapter.token,
+    authAdapter.apiBaseUrl,
+    authAdapter.socketUrl,
+    authAdapter.socketNamespace,
+  ]);
+  const groupCall = useSyncExternalStore(groupCallManager.subscribe, groupCallManager.getSnapshot);
 
   useEffect(() => {
     manager.connect();
@@ -42,11 +54,17 @@ export function CallingProvider({
       manager.destroy();
     };
   }, [manager]);
+  useEffect(() => {
+    groupCallManager.connect();
+    return () => groupCallManager.destroy();
+  }, [groupCallManager]);
 
   const callApi = useCall(manager);
   const value: CallingContextValue = {
     ...callApi,
     currentUser: authAdapter.user,
+    groupCallManager,
+    groupCall,
   };
 
   const {
@@ -90,22 +108,30 @@ export function CallingProvider({
       {isActive && activeCall && remoteParticipant && (
         <ActiveCallView
           call={activeCall}
+          currentUserId={authAdapter.user.id}
           status={callState}
           remoteParticipant={remoteParticipant}
           localStream={callApi.localStream}
           remoteStream={callApi.remoteStream}
           micMuted={callApi.micMuted}
           cameraEnabled={callApi.cameraEnabled}
+          screenShareStream={callApi.screenShareStream}
+          screenSharing={callApi.screenSharing}
+          screenShareStarting={callApi.screenShareStarting}
+          screenShareUnavailableReason={callApi.screenShareUnavailableReason}
           remoteMicMuted={callApi.remoteMicMuted}
           remoteCameraEnabled={callApi.remoteCameraEnabled}
           durationSeconds={callApi.durationSeconds}
           connectionQuality={callApi.connectionQuality}
           mediaError={callApi.mediaError}
+          callError={callApi.signalingError}
           devices={callApi.devices}
           selectedAudioInputId={callApi.selectedAudioInputId}
           selectedVideoInputId={callApi.selectedVideoInputId}
           onToggleMute={callApi.toggleMute}
+          onToggleHold={callApi.toggleHold}
           onToggleCamera={callApi.toggleCamera}
+          onToggleScreenShare={callApi.toggleScreenShare}
           onSwitchMicrophone={callApi.switchMicrophone}
           onSwitchCamera={callApi.switchCamera}
           onEndCall={() => void callApi.endCall("completed")}
@@ -127,6 +153,11 @@ export function CallingProvider({
           onClose={callApi.dismissEndedScreen}
         />
       )}
+      <GroupCallView
+        snapshot={groupCall}
+        currentUserId={authAdapter.user.id}
+        manager={groupCallManager}
+      />
     </CallingContext.Provider>
   );
 }

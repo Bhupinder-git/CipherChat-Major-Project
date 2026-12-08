@@ -29,6 +29,7 @@
     "test:client": "npm --workspace client run test",
     "test:calling": "npm --workspace @cipherchat-calling/shared run test && npm --workspace @cipherchat-calling/server run test && npm --workspace @cipherchat-calling/client run test",
     "test:e2e": "playwright test",
+    "test:e2e:ui": "npm run build:shared && npm run build:calling-shared && playwright test --config playwright.ui.config.ts",
     "lint": "npm --workspace client run lint"
   },
   "devDependencies": {

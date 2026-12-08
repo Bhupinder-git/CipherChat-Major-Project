@@ -168,7 +168,7 @@ test("comprehensive 3-user E2E: auth, 1-to-1 typing/receipts/edit/delete, groups
     // Sign out
     await pageA.getByRole("button", { name: "Settings", exact: true }).click();
     await pageA.getByRole("button", { name: "Sign Out" }).click();
-    await expect(pageA.getByText("Messages, made")).toBeVisible();
+    await expect(pageA.getByRole("heading", { name: "Sign in" })).toBeVisible();
 
     expect(consoleErrors, `Console errors: ${consoleErrors.join("; ")}`).toEqual([]);
     expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);

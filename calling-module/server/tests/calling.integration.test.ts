@@ -207,6 +207,24 @@ describe("Standalone Calling Module – Backend & Signalling Integration", () =>
       expect(connAck.ok).toBe(true);
       expect(connAck.call.status).toBe("CONNECTED");
 
+      const peerHoldEvent = waitForEvent<any>(sB, "call:hold");
+      const holdAck = await emitAck(sA, "call:hold", { callId });
+      expect(holdAck.ok).toBe(true);
+      expect(holdAck.call.heldBy).toBe(a.user.id);
+      expect((await peerHoldEvent).heldBy).toBe(a.user.id);
+      const competingHold = await emitAck(sB, "call:hold", { callId });
+      expect(competingHold.ok).toBe(false);
+      expect(competingHold.code).toBe("INVALID_STATE");
+      const unauthorizedResume = await emitAck(sB, "call:resume", { callId });
+      expect(unauthorizedResume.ok).toBe(false);
+      expect(unauthorizedResume.code).toBe("UNAUTHORIZED");
+
+      const peerResumeEvent = waitForEvent<any>(sB, "call:resume");
+      const resumeAck = await emitAck(sA, "call:resume", { callId });
+      expect(resumeAck.ok).toBe(true);
+      expect(resumeAck.call.heldBy).toBeUndefined();
+      expect((await peerResumeEvent).resumedBy).toBe(a.user.id);
+
       const endEvtP = waitForEvent<any>(sA, "call:end");
       const endAck = await emitAck(sB, "call:end", { callId, reason: "completed" });
       expect(endAck.ok).toBe(true);

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#12142B" />
+    <meta name="theme-color" content="#111315" />
     <title>CipherChat</title>
     <!-- Prevent flash of wrong theme before first paint -->
     <script>
@@ -21,7 +21,7 @@
           document.documentElement.classList.toggle("dark", resolved === "dark");
           document.documentElement.style.colorScheme = resolved;
           var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute("content", resolved === "dark" ? "#12142B" : "#EFF6E0");
+          if (meta) meta.setAttribute("content", resolved === "dark" ? "#111315" : "#EFF6E0");
           if (localStorage.getItem("glasschat-reduce-motion") === "true") {
             document.documentElement.setAttribute("data-reduce-motion", "true");
           }
