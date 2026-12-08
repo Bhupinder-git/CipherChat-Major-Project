@@ -29,6 +29,9 @@ export interface CallRecord {
   callId: string;
   callerId: string;
   receiverId: string;
+  participants?: CallParticipantProfile[];
+  participantHistory?: CallParticipantProfile[];
+  pendingParticipants?: CallParticipantProfile[];
   callType: CallType;
   status: CallStatus;
   startedAt: string;

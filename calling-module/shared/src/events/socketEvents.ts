@@ -38,6 +38,14 @@ export const SOCKET_EVENTS = {
   CALL_TIMEOUT: "call:timeout",
   CALL_STATE: "call:state",
   CALL_MEDIA_STATE: "call:media-state",
+  CALL_INVITE_PARTICIPANT: "call:invite-participant",
+  CALL_PARTICIPANT_INVITE: "call:participant-invite",
+  CALL_PARTICIPANT_ACCEPT: "call:participant-accept",
+  CALL_PARTICIPANT_REJECT: "call:participant-reject",
+  CALL_PARTICIPANT_JOINED: "call:participant-joined",
+  CALL_PARTICIPANT_DECLINED: "call:participant-declined",
+  CALL_PARTICIPANT_LEAVE: "call:participant-leave",
+  CALL_PARTICIPANT_LEFT: "call:participant-left",
   PRESENCE_LIST: "presence:list",
   PRESENCE_UPDATE: "presence:update",
   GROUP_CALL_START: "group-call:start",
@@ -99,6 +107,22 @@ export interface ClientToServerEvents {
     micMuted: boolean;
     cameraEnabled: boolean;
   }) => void;
+  [SOCKET_EVENTS.CALL_INVITE_PARTICIPANT]: (
+    payload: { callId: string; targetUserId: string },
+    ack?: (res: CallAckResponse) => void
+  ) => void;
+  [SOCKET_EVENTS.CALL_PARTICIPANT_ACCEPT]: (
+    payload: { callId: string },
+    ack?: (res: CallAckResponse) => void
+  ) => void;
+  [SOCKET_EVENTS.CALL_PARTICIPANT_REJECT]: (
+    payload: { callId: string },
+    ack?: (res: CallAckResponse) => void
+  ) => void;
+  [SOCKET_EVENTS.CALL_PARTICIPANT_LEAVE]: (
+    payload: { callId: string; reason?: CallEndReason },
+    ack?: (res: CallAckResponse) => void
+  ) => void;
   [SOCKET_EVENTS.GROUP_CALL_START]: (
     payload: { conversationId: string; callType: CallType },
     ack?: (res: GroupCallAckResponse) => void
@@ -204,6 +228,26 @@ export interface ServerToClientEvents {
     userId: string;
     micMuted: boolean;
     cameraEnabled: boolean;
+  }) => void;
+  [SOCKET_EVENTS.CALL_PARTICIPANT_INVITE]: (payload: {
+    callId: string;
+    call: CallRecord;
+    caller: CallParticipantProfile;
+  }) => void;
+  [SOCKET_EVENTS.CALL_PARTICIPANT_JOINED]: (payload: {
+    callId: string;
+    call: CallRecord;
+    participant: CallParticipantProfile;
+  }) => void;
+  [SOCKET_EVENTS.CALL_PARTICIPANT_DECLINED]: (payload: {
+    callId: string;
+    call: CallRecord;
+    userId: string;
+  }) => void;
+  [SOCKET_EVENTS.CALL_PARTICIPANT_LEFT]: (payload: {
+    callId: string;
+    call: CallRecord;
+    userId: string;
   }) => void;
   [SOCKET_EVENTS.PRESENCE_LIST]: (payload: { onlineUserIds: string[] }) => void;
   [SOCKET_EVENTS.PRESENCE_UPDATE]: (payload: { userId: string; online: boolean }) => void;

@@ -267,6 +267,86 @@ describe("Standalone Calling Module – Backend & Signalling Integration", () =>
     }
   });
 
+  it("invites a third participant, relays peer signalling, and lets them leave without ending the call", async () => {
+    const suffix = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const a = await registerDemoUser(suffix, "multiA");
+    const b = await registerDemoUser(suffix, "multiB");
+    const c = await registerDemoUser(suffix, "multiC");
+    const d = await registerDemoUser(suffix, "multiD");
+    const sockets = [a, b, c, d].map((person) =>
+      clientIo(baseUrl, { auth: { token: person.token }, reconnection: false })
+    );
+    const [sA, sB, sC, sD] = sockets;
+
+    try {
+      await Promise.all(sockets.map((socket) => waitForEvent(socket, "connect")));
+      const incomingP = waitForEvent<any>(sB, "call:incoming");
+      const started = await emitAck<any>(sA, "call:initiate", {
+        receiverId: b.user.id,
+        callType: "AUDIO",
+      });
+      const callId = started.call.callId;
+      await incomingP;
+      await emitAck(sB, "call:accept", { callId });
+      const connected = await emitAck<any>(sA, "call:connected", { callId });
+      expect(connected.call.status).toBe("CONNECTED");
+      expect(connected.call.participants).toHaveLength(2);
+
+      const inviteP = waitForEvent<any>(sC, "call:participant-invite");
+      const invite = await emitAck<any>(sA, "call:invite-participant", {
+        callId,
+        targetUserId: c.user.id,
+      });
+      expect(invite.ok, invite.error).toBe(true);
+      expect((await inviteP).caller.id).toBe(a.user.id);
+
+      const joinedEvents = [
+        waitForEvent<any>(sA, "call:participant-joined"),
+        waitForEvent<any>(sB, "call:participant-joined"),
+        waitForEvent<any>(sC, "call:participant-joined"),
+      ];
+      const joined = await emitAck<any>(sC, "call:participant-accept", { callId });
+      expect(joined.ok).toBe(true);
+      expect(joined.call.participants).toHaveLength(3);
+      await Promise.all(joinedEvents);
+      expect((await c.agent.get(`/api/calls/${callId}`)).status).toBe(200);
+      expect((await d.agent.get(`/api/calls/${callId}`)).status).toBe(403);
+
+      const offerP = waitForEvent<any>(sA, "call:offer");
+      const offerAck = await emitAck<any>(sC, "call:offer", {
+        callId,
+        targetUserId: a.user.id,
+        sdp: { type: "offer", sdp: "participant-sdp" },
+      });
+      expect(offerAck.ok).toBe(true);
+      expect((await offerP).fromUserId).toBe(c.user.id);
+
+      const unauthorizedJoin = await emitAck<any>(sD, "call:participant-accept", { callId });
+      expect(unauthorizedJoin.ok).toBe(false);
+
+      const leftEvents = [
+        waitForEvent<any>(sA, "call:participant-left"),
+        waitForEvent<any>(sB, "call:participant-left"),
+      ];
+      const leave = await emitAck<any>(sC, "call:participant-leave", { callId });
+      expect(leave.ok).toBe(true);
+      expect(leave.call.status).toBe("CONNECTED");
+      expect(leave.call.participants).toHaveLength(2);
+      expect(leave.call.participantHistory).toHaveLength(3);
+      await Promise.all(leftEvents);
+      expect((await c.agent.get("/api/calls/active")).body.call).toBeNull();
+      expect((await c.agent.get(`/api/calls/${callId}`)).status).toBe(200);
+
+      const endedP = waitForEvent<any>(sB, "call:end");
+      const ended = await emitAck<any>(sA, "call:end", { callId });
+      expect(ended.ok).toBe(true);
+      expect(ended.call.status).toBe("ENDED");
+      await endedP;
+    } finally {
+      sockets.forEach((socket) => socket.disconnect());
+    }
+  });
+
   it("handles disconnect grace period -> reconnection recovery OR FAILED cleanup, plus host auth adapter mounting", async () => {
     const suffix = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
     const a = await registerDemoUser(suffix, "recA");

@@ -54,7 +54,7 @@ export function createCallController(callService: CallService) {
         if (!call) return res.status(404).json({ error: "Call not found" });
 
         const uid = req.callingUser!.id;
-        if (call.callerId !== uid && call.receiverId !== uid) {
+        if (!(call.participantHistory ?? call.participants ?? []).some((participant) => participant.id === uid)) {
           return res.status(403).json({ error: "Not authorized to view this call" });
         }
         res.json({ call });

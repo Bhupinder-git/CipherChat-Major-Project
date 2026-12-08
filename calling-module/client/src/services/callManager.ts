@@ -23,6 +23,7 @@ import { CallSignalingService, type CallingSocket } from "./callSignalingService
 export interface CallManagerSnapshot {
   callState: CallStatus;
   activeCall: CallRecord | null;
+  participantInvite: { call: CallRecord; caller: CallParticipantProfile } | null;
   endedCall: CallRecord | null;
   remoteParticipant: CallParticipantProfile | null;
   localStream: MediaStream | null;
@@ -31,6 +32,7 @@ export interface CallManagerSnapshot {
   screenShareStarting: boolean;
   screenShareUnavailableReason: string | null;
   remoteStream: MediaStream | null;
+  remoteStreams: Record<string, MediaStream>;
   micMuted: boolean;
   cameraEnabled: boolean;
   remoteMicMuted: boolean;
@@ -53,6 +55,7 @@ export interface CallManagerSnapshot {
 const DEFAULT_SNAPSHOT: CallManagerSnapshot = {
   callState: "IDLE",
   activeCall: null,
+  participantInvite: null,
   endedCall: null,
   remoteParticipant: null,
   localStream: null,
@@ -61,6 +64,7 @@ const DEFAULT_SNAPSHOT: CallManagerSnapshot = {
   screenShareStarting: false,
   screenShareUnavailableReason: null,
   remoteStream: null,
+  remoteStreams: {},
   micMuted: false,
   cameraEnabled: false,
   remoteMicMuted: false,
@@ -116,7 +120,8 @@ export class CallManager {
   private readonly signaling: CallSignalingService;
 
   private pc: RTCPeerConnection | null = null;
-  private pendingIceCandidates: RTCIceCandidatePayload[] = [];
+  private pendingIceCandidates = new Map<string, RTCIceCandidatePayload[]>();
+  private readonly peerConnections = new Map<string, RTCPeerConnection>();
   private durationTimer: ReturnType<typeof setInterval> | null = null;
   private iceRestartTimer: ReturnType<typeof setTimeout> | null = null;
   private statsTimer: ReturnType<typeof setInterval> | null = null;
@@ -126,7 +131,7 @@ export class CallManager {
   private destroyed = false;
   private screenShareRequestId = 0;
   private screenShareTrack: MediaStreamTrack | null = null;
-  private screenShareSender: RTCRtpSender | null = null;
+  private screenShareSenders: RTCRtpSender[] = [];
   private cameraTrackBeforeShare: MediaStreamTrack | null = null;
 
   constructor(private readonly adapter: CallAuthAdapter) {
@@ -269,6 +274,7 @@ export class CallManager {
     this.isCaller = true;
     this.setSnapshot({
       endedCall: null,
+      participantInvite: null,
       signalingError: null,
       mediaError: null,
       callState: "INITIATING",
@@ -325,7 +331,7 @@ export class CallManager {
     const call = this.snapshot.activeCall;
     if (!call || this.snapshot.callState !== "INCOMING") return false;
     this.isCaller = false;
-    this.setSnapshot({ callState: "ACCEPTING", signalingError: null });
+    this.setSnapshot({ callState: "ACCEPTING", participantInvite: null, signalingError: null });
 
     const stream = await this.acquireLocalMedia(call.callType);
     if (!stream) {
@@ -350,6 +356,63 @@ export class CallManager {
 
     this.setSnapshot({ activeCall: ack.call, callState: ack.call.status });
     return true;
+  }
+
+  async inviteParticipant(targetUserId: string): Promise<boolean> {
+    const call = this.snapshot.activeCall;
+    if (!call || call.heldBy || this.snapshot.callState !== "CONNECTED") return false;
+    const ack = await this.signaling.inviteParticipant(call.callId, targetUserId);
+    if (!ack.ok || !ack.call) {
+      this.setSnapshot({ signalingError: ack.error ?? "Unable to invite this person." });
+      return false;
+    }
+    this.setSnapshot({ activeCall: ack.call, signalingError: null });
+    return true;
+  }
+
+  async acceptParticipantInvite(): Promise<boolean> {
+    const invite = this.snapshot.participantInvite;
+    if (!invite || this.snapshot.callState !== "IDLE") return false;
+    this.setSnapshot({
+      participantInvite: null,
+      activeCall: invite.call,
+      remoteParticipant: invite.caller,
+      callState: "CONNECTING",
+      signalingError: null,
+      mediaError: null,
+    });
+    const stream = await this.acquireLocalMedia(invite.call.callType);
+    if (!stream) {
+      this.setSnapshot({
+        participantInvite: invite,
+        activeCall: null,
+        remoteParticipant: null,
+        callState: "IDLE",
+        signalingError: this.snapshot.mediaError ?? "Microphone access is required to join this call.",
+      });
+      return false;
+    }
+    const ack = await this.signaling.acceptParticipantInvite(invite.call.callId);
+    if (!ack.ok || !ack.call) {
+      this.cleanupCallResources();
+      this.setSnapshot({
+        callState: "IDLE",
+        activeCall: null,
+        participantInvite: invite,
+        remoteParticipant: null,
+        signalingError: ack.error ?? "Unable to join this call.",
+      });
+      return false;
+    }
+    this.setSnapshot({ activeCall: ack.call, callState: "CONNECTING" });
+    return true;
+  }
+
+  async rejectParticipantInvite() {
+    const invite = this.snapshot.participantInvite;
+    if (!invite) return;
+    const ack = await this.signaling.rejectParticipantInvite(invite.call.callId);
+    this.setSnapshot({ participantInvite: null, signalingError: ack.ok ? null : ack.error });
   }
 
   async rejectIncomingCall() {
@@ -381,6 +444,23 @@ export class CallManager {
     if (!call) {
       this.cleanupCallResources();
       this.setSnapshot({ callState: "IDLE", remoteParticipant: null });
+      return;
+    }
+    if ((call.participants?.length ?? 2) > 2) {
+      const ack = await this.signaling.leaveCall(call.callId, reason);
+      if (!ack.ok) {
+        this.setSnapshot({ signalingError: ack.error ?? "Unable to leave this call." });
+        return;
+      }
+      this.cleanupCallResources();
+      this.setSnapshot({
+        callState: "IDLE",
+        activeCall: null,
+        endedCall: null,
+        remoteParticipant: null,
+        durationSeconds: 0,
+        signalingError: null,
+      });
       return;
     }
     const ack = await this.signaling.endCall(call.callId, reason);
@@ -487,9 +567,12 @@ export class CallManager {
         if (newTrack) {
           newTrack.contentHint = "motion";
           stream.addTrack(newTrack);
-          const videoSender = getVideoSender(this.pc);
-          if (videoSender) await videoSender.replaceTrack(newTrack);
-          else this.pc?.addTrack(newTrack, stream);
+          const videoSenders = this.getVideoSenders();
+          if (videoSenders.length > 0) {
+            await Promise.all(videoSenders.map((sender) => sender.replaceTrack(newTrack)));
+          } else {
+            for (const pc of this.peerConnections.values()) pc.addTrack(newTrack, stream);
+          }
           this.setSnapshot({ cameraEnabled: true, mediaError: null });
           if (this.snapshot.activeCall) {
             this.signaling.sendMediaState({
@@ -539,21 +622,21 @@ export class CallManager {
       return false;
     }
     const call = this.snapshot.activeCall;
-    if (!call || !this.pc) {
+    if (!call || this.getPeerConnections().length === 0) {
       this.setSnapshot({ mediaError: "Screen sharing is available after a call connects." });
       return false;
     }
 
-    const sender = getVideoSender(this.pc);
-    const cameraTrack = sender?.track ?? null;
-    if (!sender || !cameraTrack) {
+    const senders = this.getVideoSenders();
+    const cameraTrack = senders[0]?.track ?? null;
+    if (senders.length === 0 || !cameraTrack) {
       if (call.callType === "VIDEO") {
         this.setSnapshot({
           mediaError: "Turn on your camera before sharing so the video call can carry your screen.",
         });
         return false;
       }
-      if (!sender) {
+      if (senders.length === 0) {
         this.setSnapshot({ mediaError: "This call does not support screen sharing." });
         return false;
       }
@@ -580,27 +663,25 @@ export class CallManager {
         requestId !== this.screenShareRequestId ||
         this.destroyed ||
         this.snapshot.activeCall?.callId !== call.callId ||
-        !this.pc
+        this.getPeerConnections().length === 0
       ) {
         this.stopStream(displayStream);
         return false;
       }
 
-      await sender.replaceTrack(displayTrack);
+      await Promise.all(senders.map((sender) => sender.replaceTrack(displayTrack)));
       if (
         requestId !== this.screenShareRequestId ||
         this.destroyed ||
         this.snapshot.activeCall?.callId !== call.callId ||
-        !this.pc
+        this.getPeerConnections().length === 0
       ) {
-        if (this.pc) {
-          await sender.replaceTrack(cameraTrack);
-        }
+        await Promise.all(senders.map((sender) => sender.replaceTrack(cameraTrack)));
         this.stopStream(displayStream);
         return false;
       }
       this.screenShareTrack = displayTrack;
-      this.screenShareSender = sender;
+      this.screenShareSenders = senders;
       this.cameraTrackBeforeShare = cameraTrack;
       displayTrack.addEventListener("ended", this.handleScreenShareEnded, { once: true });
       this.setSnapshot({
@@ -631,11 +712,11 @@ export class CallManager {
     this.screenShareRequestId += 1;
     const stream = this.snapshot.screenShareStream;
     const screenTrack = this.screenShareTrack;
-    const sender = this.screenShareSender;
+    const senders = this.screenShareSenders;
     const cameraTrack = this.cameraTrackBeforeShare;
     const wasSharing = this.snapshot.screenSharing;
     this.screenShareTrack = null;
-    this.screenShareSender = null;
+    this.screenShareSenders = [];
     this.cameraTrackBeforeShare = null;
     this.setSnapshot({
       screenShareStream: null,
@@ -644,12 +725,12 @@ export class CallManager {
     });
 
     try {
-      if (sender && wasSharing) {
+      if (senders.length > 0 && wasSharing) {
         if (cameraTrack && cameraTrack.readyState !== "ended") {
           cameraTrack.enabled = this.snapshot.cameraEnabled;
-          await sender.replaceTrack(cameraTrack);
+          await Promise.all(senders.map((sender) => sender.replaceTrack(cameraTrack)));
         } else {
-          await sender.replaceTrack(null);
+          await Promise.all(senders.map((sender) => sender.replaceTrack(null)));
         }
       }
     } catch {
@@ -691,8 +772,8 @@ export class CallManager {
         t.stop();
       });
       stream.addTrack(newTrack);
-      const sender = this.pc?.getSenders().find((s) => s.track?.kind === "audio");
-      if (sender) await sender.replaceTrack(newTrack);
+      const senders = this.getAudioSenders();
+      await Promise.all(senders.map((sender) => sender.replaceTrack(newTrack)));
     } catch (err) {
       this.setSnapshot({ mediaError: mapMediaError(err, "AUDIO") });
     }
@@ -716,11 +797,11 @@ export class CallManager {
         t.stop();
       });
       stream.addTrack(newTrack);
-      const sender = getVideoSender(this.pc);
+      const senders = this.getVideoSenders();
       if (this.snapshot.screenSharing) {
         this.cameraTrackBeforeShare = newTrack;
-      } else if (sender) {
-        await sender.replaceTrack(newTrack);
+      } else if (senders.length > 0) {
+        await Promise.all(senders.map((sender) => sender.replaceTrack(newTrack)));
       }
     } catch (err) {
       this.setSnapshot({ mediaError: mapMediaError(err, "VIDEO") });
@@ -736,20 +817,41 @@ export class CallManager {
     }
   }
 
+  private getAudioSenders() {
+    return this.getPeerConnections()
+      .flatMap((pc) => pc.getSenders())
+      .filter((sender) => sender.track?.kind === "audio");
+  }
+
+  private getVideoSenders() {
+    return this.getPeerConnections()
+      .map((pc) => getVideoSender(pc))
+      .filter((sender): sender is RTCRtpSender => Boolean(sender));
+  }
+
+  private getPeerConnections() {
+    const peers = Array.from(this.peerConnections.values());
+    if (peers.length === 0 && this.pc) peers.push(this.pc);
+    return peers;
+  }
+
   private async setupPeerConnection(
     callId: string,
     targetUserId: string,
     localStream: MediaStream
   ): Promise<RTCPeerConnection> {
-    this.closePeerConnection();
+    const existing = this.peerConnections.get(targetUserId);
+    if (existing && existing.signalingState !== "closed") return existing;
     const iceServers = await this.fetchIceServers();
     const pc = new RTCPeerConnection({ iceServers });
-    this.pc = pc;
-    this.pendingIceCandidates = [];
+    this.peerConnections.set(targetUserId, pc);
+    if (!this.pc) this.pc = pc;
 
     const remoteStream = new MediaStream();
+    const remoteStreams = { ...this.snapshot.remoteStreams, [targetUserId]: remoteStream };
     this.setSnapshot({
-      remoteStream,
+      remoteStream: this.snapshot.remoteStream ?? remoteStream,
+      remoteStreams,
       iceConnectionState: pc.iceConnectionState,
       peerConnectionState: pc.connectionState,
       connectionQuality: "unknown",
@@ -773,7 +875,17 @@ export class CallManager {
       } else if (event.track && !remoteStream.getTracks().some((e) => e.id === event.track.id)) {
         remoteStream.addTrack(event.track);
       }
-      this.setSnapshot({ remoteStream: new MediaStream(remoteStream.getTracks()) });
+      const currentRemoteStreams = {
+        ...this.snapshot.remoteStreams,
+        [targetUserId]: new MediaStream(remoteStream.getTracks()),
+      };
+      const currentPrimary = this.snapshot.remoteStream;
+      this.setSnapshot({
+        remoteStreams: currentRemoteStreams,
+        remoteStream: currentPrimary?.getTracks().length
+          ? currentPrimary
+          : currentRemoteStreams[targetUserId],
+      });
     };
 
     pc.onicecandidate = (event) => {
@@ -792,9 +904,9 @@ export class CallManager {
     };
 
     pc.oniceconnectionstatechange = () => {
-      if (this.pc !== pc) return;
+      if (this.peerConnections.get(targetUserId) !== pc) return;
       const state = pc.iceConnectionState;
-      this.setSnapshot({ iceConnectionState: state });
+      if (this.pc === pc) this.setSnapshot({ iceConnectionState: state });
 
       if (state === "connected" || state === "completed") {
         if (this.iceRestartTimer) {
@@ -803,7 +915,7 @@ export class CallManager {
         }
         this.signaling.sendConnected(callId);
         this.startDurationClock();
-        this.startStatsMonitor(pc);
+        if (this.pc === pc) this.startStatsMonitor(pc);
         if (this.snapshot.callState === "CONNECTING" || this.snapshot.callState === "RECONNECTING") {
           this.setSnapshot({ callState: "CONNECTED", connectionQuality: "excellent" });
         }
@@ -824,8 +936,8 @@ export class CallManager {
     };
 
     pc.onconnectionstatechange = () => {
-      if (this.pc !== pc) return;
-      this.setSnapshot({ peerConnectionState: pc.connectionState });
+      if (this.peerConnections.get(targetUserId) !== pc) return;
+      if (this.pc === pc) this.setSnapshot({ peerConnectionState: pc.connectionState });
     };
 
     return pc;
@@ -833,20 +945,21 @@ export class CallManager {
 
   private async triggerIceRestart() {
     const call = this.snapshot.activeCall;
-    const pc = this.pc;
-    if (!call || !pc || pc.signalingState === "closed") return;
-    const targetUserId = call.callerId === this.adapter.user.id ? call.receiverId : call.callerId;
-    try {
-      const offer = await pc.createOffer({ iceRestart: true });
-      await pc.setLocalDescription(offer);
-      this.signaling.sendOffer({
-        callId: call.callId,
-        targetUserId,
-        sdp: { type: offer.type, sdp: offer.sdp },
-        iceRestart: true,
-      });
-    } catch {
-      // Ignore if peer connection already closed
+    if (!call) return;
+    for (const [targetUserId, pc] of this.peerConnections) {
+      if (pc.signalingState === "closed") continue;
+      try {
+        const offer = await pc.createOffer({ iceRestart: true });
+        await pc.setLocalDescription(offer);
+        this.signaling.sendOffer({
+          callId: call.callId,
+          targetUserId,
+          sdp: { type: offer.type, sdp: offer.sdp },
+          iceRestart: true,
+        });
+      } catch {
+        // Ignore if the peer connection closed while restarting ICE.
+      }
     }
   }
 
@@ -898,14 +1011,14 @@ export class CallManager {
     sdp: RTCSessionDescriptionPayload;
   }) {
     if (!this.snapshot.activeCall || this.snapshot.activeCall.callId !== payload.callId) return;
-    let pc = this.pc;
+    let pc = this.peerConnections.get(payload.fromUserId);
     if (!pc && this.snapshot.localStream) {
       pc = await this.setupPeerConnection(payload.callId, payload.fromUserId, this.snapshot.localStream);
     }
     if (!pc) return;
 
     await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
-    await this.flushPendingIceCandidates(pc);
+    await this.flushPendingIceCandidates(payload.fromUserId, pc);
 
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
@@ -922,30 +1035,35 @@ export class CallManager {
     sdp: RTCSessionDescriptionPayload;
   }) {
     if (!this.snapshot.activeCall || this.snapshot.activeCall.callId !== payload.callId) return;
-    if (!this.pc) return;
-    await this.pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
-    await this.flushPendingIceCandidates(this.pc);
+    const pc = this.peerConnections.get(payload.fromUserId);
+    if (!pc) return;
+    await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+    await this.flushPendingIceCandidates(payload.fromUserId, pc);
   }
 
   private async handleRemoteIceCandidate(payload: {
     callId: string;
+    fromUserId: string;
     candidate: RTCIceCandidatePayload;
   }) {
     if (!this.snapshot.activeCall || this.snapshot.activeCall.callId !== payload.callId) return;
-    if (!this.pc || !this.pc.remoteDescription) {
-      this.pendingIceCandidates.push(payload.candidate);
+    const pc = this.peerConnections.get(payload.fromUserId);
+    if (!pc || !pc.remoteDescription) {
+      const pending = this.pendingIceCandidates.get(payload.fromUserId) ?? [];
+      pending.push(payload.candidate);
+      this.pendingIceCandidates.set(payload.fromUserId, pending);
       return;
     }
     try {
-      await this.pc.addIceCandidate(new RTCIceCandidate(payload.candidate));
+      await pc.addIceCandidate(new RTCIceCandidate(payload.candidate));
     } catch {
       // Ignore late or duplicate ICE candidate
     }
   }
 
-  private async flushPendingIceCandidates(pc: RTCPeerConnection) {
-    const queue = this.pendingIceCandidates;
-    this.pendingIceCandidates = [];
+  private async flushPendingIceCandidates(userId: string, pc: RTCPeerConnection) {
+    const queue = this.pendingIceCandidates.get(userId) ?? [];
+    this.pendingIceCandidates.delete(userId);
     for (const c of queue) {
       try {
         await pc.addIceCandidate(new RTCIceCandidate(c));
@@ -989,6 +1107,7 @@ export class CallManager {
       this.isCaller = false;
       this.setSnapshot({
         activeCall: call,
+        participantInvite: null,
         endedCall: null,
         callState: "INCOMING",
         remoteParticipant: caller,
@@ -996,6 +1115,19 @@ export class CallManager {
         remoteMicMuted: false,
         signalingError: null,
         mediaError: null,
+      });
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_PARTICIPANT_INVITE, ({ call, caller }) => {
+      if (this.snapshot.activeCall && !isTerminalCallState(this.snapshot.callState)) return;
+      this.setSnapshot({
+        participantInvite: { call, caller },
+        activeCall: null,
+        endedCall: null,
+        callState: "IDLE",
+        remoteParticipant: null,
+        durationSeconds: 0,
+        signalingError: null,
       });
     });
 
@@ -1012,6 +1144,42 @@ export class CallManager {
           sdp: { type: offer.type, sdp: offer.sdp },
         });
       }
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_PARTICIPANT_JOINED, async ({ callId, call, participant }) => {
+      if (this.snapshot.activeCall?.callId !== callId) return;
+      this.setSnapshot({ activeCall: call });
+      if (participant.id === this.adapter.user.id || !this.snapshot.localStream) return;
+      try {
+        const pc = await this.setupPeerConnection(callId, participant.id, this.snapshot.localStream);
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        this.signaling.sendOffer({
+          callId,
+          targetUserId: participant.id,
+          sdp: { type: offer.type, sdp: offer.sdp },
+        });
+      } catch (error) {
+        this.setSnapshot({
+          signalingError: error instanceof Error ? error.message : "Could not connect the new participant.",
+        });
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_PARTICIPANT_DECLINED, ({ callId, call }) => {
+      if (this.snapshot.activeCall?.callId === callId) this.setSnapshot({ activeCall: call });
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_PARTICIPANT_LEFT, ({ callId, call, userId }) => {
+      if (this.snapshot.activeCall?.callId !== callId) return;
+      this.closePeerConnection(userId);
+      const nextRemote = call.participants?.find((participant) => participant.id !== this.adapter.user.id) ?? null;
+      this.setSnapshot({
+        activeCall: call,
+        remoteParticipant: this.snapshot.remoteParticipant?.id === userId ? nextRemote : this.snapshot.remoteParticipant,
+        remoteMicMuted: false,
+        remoteCameraEnabled: false,
+      });
     });
 
     socket.on(SOCKET_EVENTS.CALL_OFFER, (payload) => {
@@ -1051,6 +1219,9 @@ export class CallManager {
     });
 
     socket.on(SOCKET_EVENTS.CALL_END, ({ callId, call }) => {
+      if (this.snapshot.participantInvite?.call.callId === callId) {
+        this.setSnapshot({ participantInvite: null });
+      }
       if (this.snapshot.activeCall?.callId === callId) {
         this.finishCallToSummary(call, true);
       }
@@ -1065,6 +1236,9 @@ export class CallManager {
     });
 
     socket.on(SOCKET_EVENTS.CALL_STATE, ({ callId, status, call }) => {
+      if (this.snapshot.participantInvite?.call.callId === callId && isTerminalCallState(status)) {
+        this.setSnapshot({ participantInvite: null });
+      }
       if (this.snapshot.activeCall?.callId !== callId) return;
       if (isTerminalCallState(status)) {
         this.finishCallToSummary(call, true);
@@ -1081,12 +1255,15 @@ export class CallManager {
     socket.on(SOCKET_EVENTS.CALL_MEDIA_STATE, ({ callId, userId, micMuted, cameraEnabled }) => {
       if (this.snapshot.activeCall?.callId !== callId) return;
       if (userId === this.adapter.user.id) return;
-      this.setSnapshot({ remoteMicMuted: micMuted, remoteCameraEnabled: cameraEnabled });
+      if (userId === this.snapshot.remoteParticipant?.id) {
+        this.setSnapshot({ remoteMicMuted: micMuted, remoteCameraEnabled: cameraEnabled });
+      }
     });
   }
 
   private finishCallToSummary(call: CallRecord, showEndedSummary: boolean) {
     this.cleanupCallResources();
+    this.setSnapshot({ participantInvite: null });
     if (showEndedSummary) {
       this.setSnapshot({
         callState: call.status,
@@ -1105,7 +1282,30 @@ export class CallManager {
     }
   }
 
-  private closePeerConnection() {
+  private closePeerConnection(userId?: string) {
+    if (userId) {
+      const pc = this.peerConnections.get(userId);
+      if (!pc) return;
+      pc.onicecandidate = null;
+      pc.ontrack = null;
+      pc.oniceconnectionstatechange = null;
+      pc.onconnectionstatechange = null;
+      try {
+        pc.close();
+      } catch {
+        // Ignore already-closed errors
+      }
+      this.peerConnections.delete(userId);
+      this.pendingIceCandidates.delete(userId);
+      const remoteStreams = { ...this.snapshot.remoteStreams };
+      const removedStream = remoteStreams[userId];
+      delete remoteStreams[userId];
+      this.stopStream(removedStream ?? null);
+      const nextRemoteStream = Object.values(remoteStreams)[0] ?? null;
+      this.pc = this.peerConnections.values().next().value ?? null;
+      this.setSnapshot({ remoteStreams, remoteStream: nextRemoteStream });
+      return;
+    }
     if (this.statsTimer) {
       clearInterval(this.statsTimer);
       this.statsTimer = null;
@@ -1114,19 +1314,20 @@ export class CallManager {
       clearTimeout(this.iceRestartTimer);
       this.iceRestartTimer = null;
     }
-    if (this.pc) {
-      this.pc.onicecandidate = null;
-      this.pc.ontrack = null;
-      this.pc.oniceconnectionstatechange = null;
-      this.pc.onconnectionstatechange = null;
+    for (const pc of this.peerConnections.values()) {
+      pc.onicecandidate = null;
+      pc.ontrack = null;
+      pc.oniceconnectionstatechange = null;
+      pc.onconnectionstatechange = null;
       try {
-        this.pc.close();
+        pc.close();
       } catch {
         // Ignore already-closed errors
       }
-      this.pc = null;
     }
-    this.pendingIceCandidates = [];
+    this.peerConnections.clear();
+    this.pc = null;
+    this.pendingIceCandidates.clear();
   }
 
   private stopStream(stream: MediaStream | null) {
@@ -1146,12 +1347,14 @@ export class CallManager {
       const restoreTrack = this.cameraTrackBeforeShare;
       if (restoreTrack && restoreTrack.readyState !== "ended") {
         restoreTrack.enabled = this.snapshot.cameraEnabled;
-        void this.screenShareSender?.replaceTrack(restoreTrack).catch(() => undefined);
+        for (const sender of this.screenShareSenders) {
+          void sender.replaceTrack(restoreTrack).catch(() => undefined);
+        }
       }
     }
     this.stopStream(this.snapshot.screenShareStream);
     this.screenShareTrack = null;
-    this.screenShareSender = null;
+    this.screenShareSenders = [];
     this.cameraTrackBeforeShare = null;
     if (this.durationTimer) {
       clearInterval(this.durationTimer);
@@ -1159,13 +1362,17 @@ export class CallManager {
     }
     this.closePeerConnection();
     this.stopStream(this.snapshot.localStream);
-    this.stopStream(this.snapshot.remoteStream);
+    for (const stream of new Set(Object.values(this.snapshot.remoteStreams))) this.stopStream(stream);
+    if (this.snapshot.remoteStream && !Object.values(this.snapshot.remoteStreams).includes(this.snapshot.remoteStream)) {
+      this.stopStream(this.snapshot.remoteStream);
+    }
     this.setSnapshot({
       localStream: null,
       screenShareStream: null,
       screenSharing: false,
       screenShareStarting: false,
       remoteStream: null,
+      remoteStreams: {},
       micMuted: false,
       cameraEnabled: false,
       remoteMicMuted: false,

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { CallAuthAdapter } from "@cipherchat-calling/shared";
-import { CallManager } from "../src/services/callManager";
+import type { CallAuthAdapter, CallRecord } from "@cipherchat-calling/shared";
+import { CallManager, type CallManagerSnapshot } from "../src/services/callManager";
 import { playCallToneBurst } from "../src/hooks/useCallRingtone";
 
 const adapter: CallAuthAdapter = {
@@ -10,6 +10,39 @@ const adapter: CallAuthAdapter = {
 };
 
 describe("call controls", () => {
+  it("invites a person into the active call and updates the participant snapshot", async () => {
+    const call: CallRecord = {
+      callId: "active-call",
+      callerId: "local-user",
+      receiverId: "remote-user",
+      callType: "AUDIO",
+      status: "CONNECTED",
+      participants: [
+        { id: "local-user", displayName: "Local user" },
+        { id: "remote-user", displayName: "Remote user" },
+      ],
+      startedAt: "2026-01-01T10:00:00.000Z",
+      duration: 0,
+      createdAt: "2026-01-01T10:00:00.000Z",
+      updatedAt: "2026-01-01T10:00:00.000Z",
+    };
+    const pending = { id: "friend", displayName: "Friend" };
+    const updatedCall = { ...call, pendingParticipants: [pending] };
+    const manager = new CallManager(adapter);
+    const internals = manager as unknown as {
+      setSnapshot: (patch: Partial<CallManagerSnapshot>) => void;
+      signaling: { inviteParticipant: ReturnType<typeof vi.fn> };
+    };
+    const inviteParticipant = vi.fn().mockResolvedValue({ ok: true, call: updatedCall });
+    internals.setSnapshot({ activeCall: call, callState: "CONNECTED" });
+    internals.signaling.inviteParticipant = inviteParticipant;
+
+    await expect(manager.inviteParticipant("friend")).resolves.toBe(true);
+
+    expect(inviteParticipant).toHaveBeenCalledWith("active-call", "friend");
+    expect(manager.getSnapshot().activeCall?.pendingParticipants).toEqual([pending]);
+  });
+
   it("sends keypad tones through the active audio sender", () => {
     const insertDTMF = vi.fn();
     const sender = {

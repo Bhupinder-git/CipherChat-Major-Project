@@ -20,10 +20,12 @@ const ACTIVE_STATUSES: CallStatus[] = [
   "CONNECTED",
   "RECONNECTING",
 ];
+export const MAX_CALL_PARTICIPANTS = 4;
 
 export interface CallServiceCallbacks {
   onCallTimeout?: (call: CallRecord) => void;
   onCallDisconnectTimeout?: (call: CallRecord, disconnectedUserId: string) => void;
+  onCallParticipantLeft?: (call: CallRecord, disconnectedUserId: string) => void;
   onCallStateChanged?: (call: CallRecord, previousStatus: CallStatus) => void;
 }
 
@@ -58,10 +60,30 @@ export class CallService {
   }
 
   toCallRecord(doc: CallDoc | (Record<string, any> & { callId: string })): CallRecord {
+    const participants = Array.isArray(doc.participants) && doc.participants.length > 0
+      ? doc.participants
+      : [doc.callerSnapshot, doc.receiverSnapshot].filter(Boolean);
     return {
       callId: doc.callId,
       callerId: doc.callerId,
       receiverId: doc.receiverId,
+      participants: participants.map((participant: CallParticipantProfile) => ({
+        id: participant.id,
+        displayName: participant.displayName,
+        ...(participant.avatarUrl ? { avatarUrl: participant.avatarUrl } : {}),
+      })),
+      participantHistory: (doc.participantHistory?.length ? doc.participantHistory : participants).map(
+        (participant: CallParticipantProfile) => ({
+          id: participant.id,
+          displayName: participant.displayName,
+          ...(participant.avatarUrl ? { avatarUrl: participant.avatarUrl } : {}),
+        })
+      ),
+      pendingParticipants: (doc.pendingParticipants ?? []).map((participant: CallParticipantProfile) => ({
+        id: participant.id,
+        displayName: participant.displayName,
+        ...(participant.avatarUrl ? { avatarUrl: participant.avatarUrl } : {}),
+      })),
       callType: doc.callType,
       status: doc.status,
       startedAt: doc.startedAt instanceof Date ? doc.startedAt.toISOString() : String(doc.startedAt),
@@ -90,7 +112,15 @@ export class CallService {
   async getActiveCallForUser(userId: string): Promise<CallRecord | null> {
     const doc = await CallModel.findOne({
       status: { $in: ACTIVE_STATUSES },
-      $or: [{ callerId: userId }, { receiverId: userId }],
+      $or: [
+        { "participants.id": userId },
+        {
+          $and: [
+            { $or: [{ participants: { $exists: false } }, { participants: { $size: 0 } }] },
+            { $or: [{ callerId: userId }, { receiverId: userId }] },
+          ],
+        },
+      ],
     })
       .sort({ createdAt: -1 })
       .lean();
@@ -167,6 +197,17 @@ export class CallService {
             displayName: receiver.displayName,
             ...(receiver.avatarUrl ? { avatarUrl: receiver.avatarUrl } : {}),
           },
+          participants: [caller, receiver].map(({ id, displayName, avatarUrl }) => ({
+            id,
+            displayName,
+            ...(avatarUrl ? { avatarUrl } : {}),
+          })),
+          participantHistory: [caller, receiver].map(({ id, displayName, avatarUrl }) => ({
+            id,
+            displayName,
+            ...(avatarUrl ? { avatarUrl } : {}),
+          })),
+          pendingParticipants: [],
         });
         throw new CallServiceError(
           `${receiver.displayName} is currently on another call`,
@@ -195,6 +236,17 @@ export class CallService {
           displayName: receiver.displayName,
           ...(receiver.avatarUrl ? { avatarUrl: receiver.avatarUrl } : {}),
         },
+        participants: [caller, receiver].map(({ id, displayName, avatarUrl }) => ({
+          id,
+          displayName,
+          ...(avatarUrl ? { avatarUrl } : {}),
+        })),
+        participantHistory: [caller, receiver].map(({ id, displayName, avatarUrl }) => ({
+          id,
+          displayName,
+          ...(avatarUrl ? { avatarUrl } : {}),
+        })),
+        pendingParticipants: [],
       });
 
       if (clientRequestId) {
@@ -229,11 +281,18 @@ export class CallService {
     }
   }
 
-  private clearReconnectTimer(callId: string) {
-    const existing = this.reconnectTimers.get(callId);
-    if (existing) {
-      clearTimeout(existing);
-      this.reconnectTimers.delete(callId);
+  private clearReconnectTimer(callId: string, userId?: string) {
+    const timerIds = userId
+      ? [`${callId}:${userId}`]
+      : Array.from(this.reconnectTimers.keys()).filter(
+          (timerId) => timerId === callId || timerId.startsWith(`${callId}:`)
+        );
+    for (const timerId of timerIds) {
+      const existing = this.reconnectTimers.get(timerId);
+      if (existing) {
+        clearTimeout(existing);
+        this.reconnectTimers.delete(timerId);
+      }
     }
   }
 
@@ -259,6 +318,168 @@ export class CallService {
       throw new CallServiceError("Call is no longer available to accept", "INVALID_STATE", 409);
     }
     return { call: this.toCallRecord(updated), previousStatus: existing.status };
+  }
+
+  async inviteParticipant(callId: string, inviterId: string, targetUserId: string) {
+    let existing = await CallModel.findOne({ callId }).lean();
+    if (!existing) throw new CallServiceError("Call not found", "NOT_FOUND", 404);
+    if (!existing.participants?.length) {
+      const legacyParticipants = this.toCallRecord(existing).participants ?? [];
+      const migrated = await CallModel.findOneAndUpdate(
+        {
+          callId,
+          status: "CONNECTED",
+          $or: [{ participants: { $exists: false } }, { participants: { $size: 0 } }],
+        },
+        {
+          $set: {
+            participants: legacyParticipants,
+            participantHistory: legacyParticipants,
+          },
+        },
+        { new: true }
+      ).lean();
+      if (migrated) existing = migrated;
+    }
+    const participants = this.toCallRecord(existing).participants ?? [];
+    if (existing.status !== "CONNECTED") {
+      throw new CallServiceError("Only connected calls can invite someone", "INVALID_STATE", 409);
+    }
+    if (existing.heldBy) {
+      throw new CallServiceError("Resume the call before inviting someone", "INVALID_STATE", 409);
+    }
+    if (!participants.some((participant) => participant.id === inviterId)) {
+      throw new CallServiceError("Only a participant in an active call can invite someone", "UNAUTHORIZED", 403);
+    }
+    if (inviterId === targetUserId) {
+      throw new CallServiceError("You are already in this call", "VALIDATION_ERROR", 400);
+    }
+
+    const invitee = await this.authAdapter.getParticipantProfile(targetUserId);
+    if (!invitee) throw new CallServiceError("Recipient user not found", "NOT_FOUND", 404);
+    if (
+      participants.some((participant) => participant.id === targetUserId) ||
+      (existing.pendingParticipants ?? []).some((participant) => participant.id === targetUserId)
+    ) {
+      throw new CallServiceError("This person is already in or invited to the call", "INVALID_STATE", 409);
+    }
+    if (participants.length + (existing.pendingParticipants ?? []).length >= MAX_CALL_PARTICIPANTS) {
+      throw new CallServiceError(`Calls can have up to ${MAX_CALL_PARTICIPANTS} people`, "INVALID_STATE", 409);
+    }
+    const activeCall = await this.getActiveCallForUser(targetUserId);
+    if (activeCall) throw new CallServiceError("This person is already on a call", "BUSY", 409, activeCall);
+    const pendingInvite = await CallModel.findOne({
+      status: { $in: ACTIVE_STATUSES },
+      "pendingParticipants.id": targetUserId,
+    }).lean();
+    if (pendingInvite) throw new CallServiceError("This person already has a call invitation", "BUSY", 409);
+
+    const updated = await CallModel.findOneAndUpdate(
+      {
+        callId,
+        status: "CONNECTED",
+        $and: [
+          { participants: { $elemMatch: { id: inviterId } } },
+          { participants: { $not: { $elemMatch: { id: targetUserId } } } },
+          { pendingParticipants: { $not: { $elemMatch: { id: targetUserId } } } },
+        ],
+        $expr: {
+          $lt: [
+            {
+              $add: [
+                { $size: { $ifNull: ["$participants", []] } },
+                { $size: { $ifNull: ["$pendingParticipants", []] } },
+              ],
+            },
+            MAX_CALL_PARTICIPANTS,
+          ],
+        },
+      },
+      {
+        $addToSet: {
+          pendingParticipants: {
+            id: invitee.id,
+            displayName: invitee.displayName,
+            ...(invitee.avatarUrl ? { avatarUrl: invitee.avatarUrl } : {}),
+          },
+        },
+      },
+      { new: true }
+    ).lean();
+    if (!updated) throw new CallServiceError("Call changed before the invitation could be sent", "INVALID_STATE", 409);
+    return {
+      call: this.toCallRecord(updated),
+      invitee,
+      caller: participants.find((participant) => participant.id === inviterId)!,
+    };
+  }
+
+  async acceptParticipantInvite(callId: string, userId: string) {
+    const existing = await CallModel.findOne({
+      callId,
+      status: "CONNECTED",
+      "pendingParticipants.id": userId,
+    }).lean();
+    if (!existing) throw new CallServiceError("This call invitation is no longer available", "INVALID_STATE", 409);
+    const activeCall = await this.getActiveCallForUser(userId);
+    if (activeCall && activeCall.callId !== callId) {
+      throw new CallServiceError("You are already on a call", "BUSY", 409, activeCall);
+    }
+    const otherPendingInvite = await CallModel.findOne({
+      callId: { $ne: callId },
+      status: { $in: ACTIVE_STATUSES },
+      "pendingParticipants.id": userId,
+    }).lean();
+    if (otherPendingInvite) {
+      throw new CallServiceError("You already have another call invitation", "BUSY", 409);
+    }
+    const invitee = existing.pendingParticipants?.find((participant) => participant.id === userId);
+    if (!invitee) throw new CallServiceError("This call invitation is no longer available", "INVALID_STATE", 409);
+    const updated = await CallModel.findOneAndUpdate(
+      { callId, status: "CONNECTED", "pendingParticipants.id": userId, "participants.id": { $ne: userId } },
+      {
+        $pull: { pendingParticipants: { id: userId } },
+        $addToSet: { participants: invitee, participantHistory: invitee },
+      },
+      { new: true }
+    ).lean();
+    if (!updated) throw new CallServiceError("This invitation has already been handled", "INVALID_STATE", 409);
+    return { call: this.toCallRecord(updated), participant: invitee };
+  }
+
+  async rejectParticipantInvite(callId: string, userId: string) {
+    const updated = await CallModel.findOneAndUpdate(
+      { callId, status: "CONNECTED", "pendingParticipants.id": userId },
+      { $pull: { pendingParticipants: { id: userId } } },
+      { new: true }
+    ).lean();
+    if (!updated) throw new CallServiceError("This call invitation is no longer available", "INVALID_STATE", 409);
+    return this.toCallRecord(updated);
+  }
+
+  async leaveParticipant(callId: string, userId: string, reason: CallEndReason = "completed") {
+    const existing = await CallModel.findOne({ callId }).lean();
+    if (!existing) throw new CallServiceError("Call not found", "NOT_FOUND", 404);
+    const participants = this.toCallRecord(existing).participants ?? [];
+    const participant = participants.find((item) => item.id === userId);
+    if (!participant) throw new CallServiceError("Not a participant of this call", "UNAUTHORIZED", 403);
+    if (participants.length <= 2) {
+      return { ...(await this.endCall(callId, userId, reason)), participant };
+    }
+    const updated = await CallModel.findOneAndUpdate(
+      { callId, status: { $in: ACTIVE_STATUSES }, "participants.id": userId },
+      {
+        $pull: { participants: { id: userId } },
+        ...(existing.heldBy === userId ? { $unset: { heldBy: 1 } } : {}),
+      },
+      { new: true }
+    ).lean();
+    if (!updated) throw new CallServiceError("Call changed before you could leave", "INVALID_STATE", 409);
+    return {
+      call: this.toCallRecord(updated),
+      previousStatus: existing.status,
+      participant,
+    };
   }
 
   async rejectCall(callId: string, userId: string): Promise<{ call: CallRecord; previousStatus: CallStatus }> {
@@ -346,7 +567,7 @@ export class CallService {
   async markConnected(callId: string, userId: string): Promise<{ call: CallRecord; previousStatus: CallStatus } | null> {
     const existing = await CallModel.findOne({ callId }).lean();
     if (!existing) return null;
-    if (existing.callerId !== userId && existing.receiverId !== userId) {
+    if (!(this.toCallRecord(existing).participants ?? []).some((participant) => participant.id === userId)) {
       throw new CallServiceError("Not a participant of this call", "UNAUTHORIZED", 403);
     }
     if (existing.status === "CONNECTED") return { call: this.toCallRecord(existing), previousStatus: "CONNECTED" };
@@ -368,7 +589,7 @@ export class CallService {
   ): Promise<{ call: CallRecord; previousStatus: CallStatus }> {
     const existing = await CallModel.findOne({ callId }).lean();
     if (!existing) throw new CallServiceError("Call not found", "NOT_FOUND", 404);
-    if (existing.callerId !== userId && existing.receiverId !== userId) {
+    if (!(this.toCallRecord(existing).participants ?? []).some((participant) => participant.id === userId)) {
       throw new CallServiceError("Unauthorized to terminate this call", "UNAUTHORIZED", 403);
     }
 
@@ -426,10 +647,10 @@ export class CallService {
   async holdCall(callId: string, userId: string): Promise<CallRecord> {
     const existing = await CallModel.findOne({ callId }).lean();
     if (!existing) throw new CallServiceError("Call not found", "NOT_FOUND", 404);
-    if (existing.callerId !== userId && existing.receiverId !== userId) {
+    if (!(this.toCallRecord(existing).participants ?? []).some((participant) => participant.id === userId)) {
       throw new CallServiceError("Not a participant of this call", "UNAUTHORIZED", 403);
     }
-    if (existing.callType !== "AUDIO" || existing.status !== "CONNECTED") {
+    if (existing.callType !== "AUDIO" || existing.status !== "CONNECTED" || (existing.participants?.length ?? 2) > 2) {
       throw new CallServiceError("Only connected audio calls can be put on hold", "INVALID_STATE", 409);
     }
     if (existing.heldBy) {
@@ -448,7 +669,7 @@ export class CallService {
   async resumeCall(callId: string, userId: string): Promise<CallRecord> {
     const existing = await CallModel.findOne({ callId }).lean();
     if (!existing) throw new CallServiceError("Call not found", "NOT_FOUND", 404);
-    if (existing.callerId !== userId && existing.receiverId !== userId) {
+    if (!(this.toCallRecord(existing).participants ?? []).some((participant) => participant.id === userId)) {
       throw new CallServiceError("Not a participant of this call", "UNAUTHORIZED", 403);
     }
     if (existing.heldBy !== userId) {
@@ -471,9 +692,10 @@ export class CallService {
   }): Promise<CallRecord> {
     const doc = await CallModel.findOne({ callId: params.callId }).lean();
     if (!doc) throw new CallServiceError("Call not found", "NOT_FOUND", 404);
-    const isCaller = doc.callerId === params.senderId && doc.receiverId === params.targetUserId;
-    const isReceiver = doc.receiverId === params.senderId && doc.callerId === params.targetUserId;
-    if (!isCaller && !isReceiver) {
+    const participants = this.toCallRecord(doc).participants ?? [];
+    const senderIsParticipant = participants.some((participant) => participant.id === params.senderId);
+    const targetIsParticipant = participants.some((participant) => participant.id === params.targetUserId);
+    if (!senderIsParticipant || !targetIsParticipant || params.senderId === params.targetUserId) {
       throw new CallServiceError("Unauthorized signalling participant", "UNAUTHORIZED", 403);
     }
     if (isTerminalCallState(doc.status)) {
@@ -504,6 +726,20 @@ export class CallService {
       return;
     }
 
+    if ((active.participants?.length ?? 2) > 2) {
+      const timerId = `${callId}:${userId}`;
+      this.clearReconnectTimer(callId, userId);
+      const timer = setTimeout(async () => {
+        this.reconnectTimers.delete(timerId);
+        const current = await this.getCallById(callId);
+        if (!current || !(current.participants ?? []).some((participant) => participant.id === userId)) return;
+        const result = await this.leaveParticipant(callId, userId, "disconnect").catch(() => null);
+        if (result) this.options.callbacks?.onCallParticipantLeft?.(result.call, userId);
+      }, this.options.reconnectGraceMs);
+      this.reconnectTimers.set(timerId, timer);
+      return;
+    }
+
     if (canTransitionCallState(active.status, "RECONNECTING")) {
       const updated = await CallModel.findOneAndUpdate(
         { callId, status: { $in: ["ACCEPTING", "CONNECTING", "CONNECTED"] } },
@@ -530,6 +766,7 @@ export class CallService {
   async handleParticipantReconnected(userId: string): Promise<CallRecord | null> {
     const active = await this.getActiveCallForUser(userId);
     if (!active) return null;
+    this.clearReconnectTimer(active.callId, userId);
     this.clearReconnectTimer(active.callId);
     if (active.status === "RECONNECTING") {
       const updated = await CallModel.findOneAndUpdate(
@@ -555,7 +792,12 @@ export class CallService {
   }): Promise<{ calls: CallRecord[]; page: number; limit: number; total: number; hasMore: boolean }> {
     const { userId, page, limit, callType, status } = params;
     const filter: Record<string, unknown> = {
-      $or: [{ callerId: userId }, { receiverId: userId }],
+      $or: [
+        { callerId: userId },
+        { receiverId: userId },
+        { "participantHistory.id": userId },
+        { "participants.id": userId },
+      ],
     };
     if (callType) filter.callType = callType;
     if (status) filter.status = status;

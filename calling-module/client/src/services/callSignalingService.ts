@@ -77,6 +77,30 @@ export class CallSignalingService {
     });
   }
 
+  inviteParticipant(callId: string, targetUserId: string) {
+    return this.emitWithAck((ack) => {
+      this.socket?.emit(SOCKET_EVENTS.CALL_INVITE_PARTICIPANT, { callId, targetUserId }, ack);
+    });
+  }
+
+  acceptParticipantInvite(callId: string) {
+    return this.emitWithAck((ack) => {
+      this.socket?.emit(SOCKET_EVENTS.CALL_PARTICIPANT_ACCEPT, { callId }, ack);
+    });
+  }
+
+  rejectParticipantInvite(callId: string) {
+    return this.emitWithAck((ack) => {
+      this.socket?.emit(SOCKET_EVENTS.CALL_PARTICIPANT_REJECT, { callId }, ack);
+    });
+  }
+
+  leaveCall(callId: string, reason: CallEndReason = "completed") {
+    return this.emitWithAck((ack) => {
+      this.socket?.emit(SOCKET_EVENTS.CALL_PARTICIPANT_LEAVE, { callId, reason }, ack);
+    });
+  }
+
   rejectCall(callId: string) {
     return this.emitWithAck((ack) => {
       this.socket?.emit(SOCKET_EVENTS.CALL_REJECT, { callId }, ack);

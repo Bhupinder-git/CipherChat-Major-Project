@@ -2,13 +2,15 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Bluetooth,
+  Check,
   FileText,
-  Hash,
+  LoaderCircle,
   Maximize2,
   Mic,
   MicOff,
   Minimize2,
   Pin,
+  Search,
   ScreenShare,
   ScreenShareOff,
   Move,
@@ -16,6 +18,7 @@ import {
   PhoneOff,
   Play,
   SlidersHorizontal,
+  UserPlus,
   Video,
   VideoOff,
   Wifi,
@@ -30,6 +33,37 @@ import type { MediaDeviceLists } from "../types/calling";
 import { formatCallDuration } from "../utils/formatters";
 import { AvatarBadge } from "./AvatarBadge";
 
+function RemoteAudioPlayer({ stream, muted }: { stream: MediaStream; muted: boolean }) {
+  const ref = useRef<HTMLAudioElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.srcObject = new MediaStream(stream.getAudioTracks());
+  }, [stream]);
+  return <audio ref={ref} autoPlay playsInline muted={muted} />;
+}
+
+function RemoteVideoTile({ stream, name }: { stream: MediaStream | null; name: string }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const hasVideo = Boolean(stream?.getVideoTracks().some((track) => track.readyState === "live"));
+  useEffect(() => {
+    if (ref.current) {
+      ref.current.srcObject = stream ? new MediaStream(stream.getVideoTracks()) : null;
+    }
+  }, [stream]);
+  return (
+    <div className="call-remote-participant-tile">
+      {hasVideo ? (
+        <video ref={ref} autoPlay playsInline muted className="call-video--remote" />
+      ) : (
+        <AvatarBadge name={name} avatarUrl={null} size="sm" />
+      )}
+      <span>{name}</span>
+    </div>
+  );
+}
+
+const noSearchContacts = async () => [] as CallParticipantProfile[];
+const noInviteParticipant = async () => false;
+
 export function ActiveCallView({
   call,
   currentUserId,
@@ -37,6 +71,7 @@ export function ActiveCallView({
   remoteParticipant,
   localStream,
   remoteStream,
+  remoteStreams = {},
   screenShareStream,
   screenSharing,
   screenShareStarting,
@@ -56,7 +91,8 @@ export function ActiveCallView({
   onToggleHold,
   onToggleCamera,
   onToggleScreenShare,
-  onSendDtmf,
+  onInviteParticipant = noInviteParticipant,
+  searchContacts = noSearchContacts,
   onSwitchMicrophone,
   onSwitchCamera,
   onEndCall,
@@ -67,6 +103,7 @@ export function ActiveCallView({
   remoteParticipant: CallParticipantProfile;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
+  remoteStreams?: Record<string, MediaStream>;
   screenShareStream: MediaStream | null;
   screenSharing: boolean;
   screenShareStarting: boolean;
@@ -86,7 +123,8 @@ export function ActiveCallView({
   onToggleHold: () => Promise<boolean>;
   onToggleCamera: () => void;
   onToggleScreenShare: () => void;
-  onSendDtmf: (tone: string) => boolean;
+  onInviteParticipant?: (userId: string) => Promise<boolean>;
+  searchContacts?: (query: string) => Promise<CallParticipantProfile[]>;
   onSwitchMicrophone: (id: string) => void;
   onSwitchCamera: (id: string) => void;
   onEndCall: () => void;
@@ -100,7 +138,12 @@ export function ActiveCallView({
   const [showDevices, setShowDevices] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
   const [notes, setNotes] = useState("");
-  const [showKeypad, setShowKeypad] = useState(false);
+  const [showAddPerson, setShowAddPerson] = useState(false);
+  const [contactQuery, setContactQuery] = useState("");
+  const [contacts, setContacts] = useState<CallParticipantProfile[]>([]);
+  const [contactsLoading, setContactsLoading] = useState(false);
+  const [contactsError, setContactsError] = useState("");
+  const [invitingUserId, setInvitingUserId] = useState<string | null>(null);
   const [selectedAudioOutputId, setSelectedAudioOutputId] = useState("");
   const [audioOutputError, setAudioOutputError] = useState<string | null>(null);
   const [holdPending, setHoldPending] = useState(false);
@@ -108,7 +151,17 @@ export function ActiveCallView({
   const [pinnedParticipant, setPinnedParticipant] = useState<"remote" | "local">("remote");
 
   const isVideoCall = call.callType === "VIDEO";
-  const hasVideoStage = isVideoCall || cameraEnabled || remoteCameraEnabled || screenSharing;
+  const callParticipants = call.participants?.length
+    ? call.participants.filter((participant) => participant.id !== currentUserId)
+    : [remoteParticipant];
+  const callSize = call.participants?.length ?? 2;
+  const inviteCount = call.pendingParticipants?.length ?? 0;
+  const canInvite = !call.heldBy && callSize + inviteCount < 4;
+  const hasAdditionalRemoteVideo = callParticipants.some((participant) =>
+    participant.id !== remoteParticipant.id &&
+    remoteStreams[participant.id]?.getVideoTracks().some((track) => track.readyState === "live")
+  );
+  const hasVideoStage = isVideoCall || cameraEnabled || remoteCameraEnabled || screenSharing || hasAdditionalRemoteVideo;
   const isHeldByCurrentUser = call.heldBy === currentUserId;
   const isHeldByOther = Boolean(call.heldBy && !isHeldByCurrentUser);
   const hasRemoteVideoTrack = Boolean(remoteStream && remoteStream.getVideoTracks().length > 0 && remoteCameraEnabled);
@@ -134,6 +187,37 @@ export function ActiveCallView({
       localVideoRef.current.srcObject = localPreviewStream;
     }
   }, [localPreviewStream, cameraEnabled, screenSharing, pinnedParticipant]);
+
+  useEffect(() => {
+    if (!showAddPerson) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      setContactsLoading(true);
+      setContactsError("");
+      void searchContacts(contactQuery.trim())
+        .then((people) => {
+          if (!active) return;
+          const currentIds = new Set([
+            currentUserId,
+            ...(call.participants ?? []).map((participant) => participant.id),
+            ...(call.pendingParticipants ?? []).map((participant) => participant.id),
+          ]);
+          setContacts(people.filter((person) => !currentIds.has(person.id)));
+        })
+        .catch((error: unknown) => {
+          if (active) {
+            setContactsError(error instanceof Error ? error.message : "Could not load contacts.");
+          }
+        })
+        .finally(() => {
+          if (active) setContactsLoading(false);
+        });
+    }, 150);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [call.participants, call.pendingParticipants, contactQuery, currentUserId, searchContacts, showAddPerson]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -188,20 +272,32 @@ export function ActiveCallView({
 
   const toggleDevices = () => {
     setShowNotes(false);
-    setShowKeypad(false);
+    setShowAddPerson(false);
     setShowDevices((visible) => !visible);
   };
 
   const toggleNotes = () => {
     setShowDevices(false);
-    setShowKeypad(false);
+    setShowAddPerson(false);
     setShowNotes((visible) => !visible);
   };
 
-  const toggleKeypad = () => {
+  const toggleAddPerson = () => {
     setShowDevices(false);
     setShowNotes(false);
-    setShowKeypad((visible) => !visible);
+    setShowAddPerson((visible) => !visible);
+  };
+
+  const invitePerson = async (person: CallParticipantProfile) => {
+    setInvitingUserId(person.id);
+    try {
+      const invited = await onInviteParticipant(person.id);
+      if (invited) {
+        setContacts((current) => current.filter((contact) => contact.id !== person.id));
+      }
+    } finally {
+      setInvitingUserId(null);
+    }
   };
 
   const statusLabel =
@@ -223,6 +319,11 @@ export function ActiveCallView({
     >
       {/* Hidden audio output element guarantees remote audio playback even in audio-only or remote-cam-off modes */}
       <audio ref={remoteAudioRef} autoPlay playsInline muted={Boolean(call.heldBy)} />
+      {Object.entries(remoteStreams)
+        .filter(([, stream]) => stream !== remoteStream)
+        .map(([userId, stream]) => (
+          <RemoteAudioPlayer key={userId} stream={stream} muted={Boolean(call.heldBy)} />
+        ))}
 
       {/* Top Status Bar */}
       {hasVideoStage && <header className="call-panel glass-panel rounded-2xl px-4 py-3 flex items-center justify-between gap-3 z-20 shrink-0">
@@ -278,6 +379,19 @@ export function ActiveCallView({
       <div className={`${hasVideoStage ? "call-stage" : "call-audio-stage"} relative flex-1 min-h-0 my-3 rounded-3xl overflow-hidden glass-panel flex items-center justify-center`}>
         {hasVideoStage ? (
           <>
+            {callParticipants.length > 1 && (
+              <div className="call-remote-participant-strip" aria-label="Other people in the call">
+                {callParticipants
+                  .filter((participant) => participant.id !== remoteParticipant.id)
+                  .map((participant) => (
+                    <RemoteVideoTile
+                      key={participant.id}
+                      stream={remoteStreams[participant.id] ?? null}
+                      name={participant.displayName}
+                    />
+                  ))}
+              </div>
+            )}
             {pinnedParticipant === "remote" ? (
               <>
                 <video
@@ -292,7 +406,7 @@ export function ActiveCallView({
                     <AvatarBadge
                       name={remoteParticipant.displayName}
                       avatarUrl={remoteParticipant.avatarUrl}
-                      size="xl"
+                      size={callParticipants.length > 1 ? "lg" : "xl"}
                       pulse={status === "CONNECTING" || status === "RECONNECTING"}
                     />
                     <p className="text-sm call-text-secondary">
@@ -451,13 +565,22 @@ export function ActiveCallView({
           <div className="call-audio-layout">
               <div className="call-audio-wallpaper" aria-hidden="true" />
               <div className="call-audio-identity">
-                <AvatarBadge
-                  name={remoteParticipant.displayName}
-                  avatarUrl={remoteParticipant.avatarUrl}
-                  size="xl"
-                  pulse={status === "CONNECTED" && !call.heldBy}
-                />
-                <h2 className="text-2xl font-semibold call-text-primary">{remoteParticipant.displayName}</h2>
+                <div className="call-audio-participants">
+                  {callParticipants.map((participant) => (
+                    <div className="call-audio-participant" key={participant.id}>
+                      <AvatarBadge
+                        name={participant.displayName}
+                        avatarUrl={participant.avatarUrl}
+                        size="xl"
+                        pulse={status === "CONNECTED" && !call.heldBy}
+                      />
+                      <span className="text-sm font-semibold call-text-primary">{participant.displayName}</span>
+                    </div>
+                  ))}
+                </div>
+                {callParticipants.length > 1 && (
+                  <h2 className="text-sm call-text-secondary">{callParticipants.length + 1} people in this call</h2>
+                )}
                 <p className="text-sm call-text-secondary font-mono tabular-nums" aria-live="polite">
                   {call.heldBy
                     ? isHeldByCurrentUser
@@ -488,27 +611,77 @@ export function ActiveCallView({
           </section>
         )}
 
-        {showKeypad && (
-          <section className="call-panel call-audio-popover glass-panel rounded-2xl p-4" aria-label="Call keypad">
-              <div className="mb-3 flex items-center justify-between">
-                <h3 className="text-sm font-semibold call-text-primary">Keypad</h3>
-                <button type="button" className="call-control rounded-lg px-2 py-1 text-xs" onClick={() => setShowKeypad(false)}>
-                  Close
-                </button>
+        {showAddPerson && (
+          <section
+            className="call-panel call-add-person-popover glass-panel rounded-2xl p-4"
+            aria-label="Add person to call"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold call-text-primary">Add someone</h3>
+                <p className="text-xs call-text-secondary">{callSize + inviteCount}/4 people</p>
               </div>
-              <div className="grid grid-cols-3 gap-2">
-                {["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"].map((tone) => (
-                  <button
-                    key={tone}
-                    type="button"
-                    aria-label={`Send keypad tone ${tone}`}
-                    onClick={() => onSendDtmf(tone)}
-                    className="call-control min-h-11 rounded-xl text-lg font-semibold"
-                  >
-                    {tone}
-                  </button>
+              <button type="button" className="call-control rounded-lg px-3 py-1.5 text-xs" onClick={toggleAddPerson}>
+                Close
+              </button>
+            </div>
+            <label className="call-contact-search">
+              <Search className="w-4 h-4" aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="Search people to add"
+                value={contactQuery}
+                onChange={(event) => setContactQuery(event.target.value)}
+                placeholder="Search people"
+                autoFocus
+              />
+            </label>
+            {call.pendingParticipants?.length ? (
+              <p className="mt-2 text-xs call-text-secondary">
+                Waiting for {call.pendingParticipants.map((participant) => participant.displayName).join(", ")}…
+              </p>
+            ) : null}
+            {contactsLoading ? (
+              <div className="call-contact-empty">
+                <LoaderCircle className="w-4 h-4 animate-spin" aria-hidden="true" />
+                <span>Searching…</span>
+              </div>
+            ) : contactsError ? (
+              <p className="call-contact-empty call-contact-error" role="alert">{contactsError}</p>
+            ) : !canInvite ? (
+              <p className="call-contact-empty">This call has reached its 4-person limit.</p>
+            ) : contacts.length === 0 ? (
+              <p className="call-contact-empty">No people found.</p>
+            ) : (
+              <ul className="call-contact-list">
+                {contacts.map((person) => (
+                  <li key={person.id}>
+                    <div className="call-contact-person">
+                      <AvatarBadge name={person.displayName} avatarUrl={person.avatarUrl} size="sm" />
+                      <span>{person.displayName}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="call-contact-invite"
+                      aria-label={`Invite ${person.displayName}`}
+                      disabled={Boolean(invitingUserId) || !canInvite}
+                      onClick={() => void invitePerson(person)}
+                    >
+                      {invitingUserId === person.id ? (
+                        <LoaderCircle className="w-4 h-4 animate-spin" aria-hidden="true" />
+                      ) : call.pendingParticipants?.some((pending) => pending.id === person.id) ? (
+                        <Check className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <UserPlus className="w-4 h-4" aria-hidden="true" />
+                      )}
+                      <span>{call.pendingParticipants?.some((pending) => pending.id === person.id) ? "Invited" : "Add"}</span>
+                    </button>
+                  </li>
                 ))}
-              </div>
+              </ul>
+            )}
           </section>
         )}
 
@@ -544,7 +717,7 @@ export function ActiveCallView({
                 {micMuted ? <MicOff className="w-6 h-6" aria-hidden="true" /> : <Mic className="w-6 h-6" aria-hidden="true" />}
                 <span className="call-audio-action-label">{micMuted ? "Unmute" : "Mute"}</span>
               </button>
-              <button type="button" className={`call-audio-action min-w-12 min-h-12 ${call.heldBy ? "call-audio-action--muted" : ""}`} aria-label={isHeldByCurrentUser ? "Resume call" : isHeldByOther ? `Call on hold by ${remoteParticipant.displayName}` : "Put call on hold"} aria-pressed={Boolean(call.heldBy)} disabled={holdPending || status !== "CONNECTED" || isHeldByOther} onClick={() => void toggleHold()}>
+              <button type="button" className={`call-audio-action min-w-12 min-h-12 ${call.heldBy ? "call-audio-action--muted" : ""}`} aria-label={isHeldByCurrentUser ? "Resume call" : isHeldByOther ? `Call on hold by ${remoteParticipant.displayName}` : "Put call on hold"} aria-pressed={Boolean(call.heldBy)} disabled={holdPending || status !== "CONNECTED" || isHeldByOther || callSize > 2} title={callSize > 2 ? "Hold is only available in one-to-one calls" : undefined} onClick={() => void toggleHold()}>
                 {isHeldByCurrentUser ? <Play className="w-6 h-6" aria-hidden="true" /> : <Pause className="w-6 h-6" aria-hidden="true" />}
                 <span className="call-audio-action-label">{isHeldByCurrentUser ? "Resume" : "Hold"}</span>
               </button>
@@ -560,13 +733,24 @@ export function ActiveCallView({
               <button type="button" className="call-danger-button call-audio-bottom-control" aria-label="End call" onClick={onEndCall}>
                 <PhoneOff className="w-6 h-6" aria-hidden="true" />
               </button>
-              <button type="button" className="call-audio-bottom-control" aria-label={showKeypad ? "Close keypad" : "Open keypad"} aria-pressed={showKeypad} onClick={toggleKeypad}>
-                <Hash className="w-6 h-6" aria-hidden="true" />
+              <button type="button" className="call-audio-bottom-control" aria-label="Add person to call" aria-pressed={showAddPerson} onClick={toggleAddPerson} disabled={!canInvite}>
+                <UserPlus className="w-6 h-6" aria-hidden="true" />
               </button>
             </div>
           </>
         ) : (
           <>
+        <button
+          type="button"
+          aria-label="Add person to call"
+          aria-pressed={showAddPerson}
+          onClick={toggleAddPerson}
+          disabled={!canInvite}
+          className="call-control call-secondary-control rounded-full inline-flex items-center justify-center disabled:opacity-50"
+          title={canInvite ? "Add person to call" : "This call has reached its 4-person limit"}
+        >
+          <UserPlus className="w-5 h-5" aria-hidden="true" />
+        </button>
         <button
           type="button"
           aria-label={screenSharing ? "Stop sharing screen" : screenShareStarting ? "Starting screen share" : screenShareUnavailableReason ? "Screen sharing unavailable" : "Share screen"}

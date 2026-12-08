@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { CallAuthAdapter } from "@cipherchat-calling/shared";
 import { CallManager } from "../services/callManager";
 import { useCall } from "../hooks/useCall";
@@ -60,6 +60,10 @@ export function CallingProvider({
   }, [groupCallManager]);
 
   const callApi = useCall(manager);
+  const searchCallContacts = useCallback(
+    (query: string) => callApi.apiService.listDemoUsers(query),
+    [callApi.apiService]
+  );
   const value: CallingContextValue = {
     ...callApi,
     currentUser: authAdapter.user,
@@ -93,6 +97,18 @@ export function CallingProvider({
         />
       )}
 
+      {callApi.participantInvite && callState === "IDLE" && (
+        <IncomingCallModal
+          call={callApi.participantInvite.call}
+          caller={callApi.participantInvite.caller}
+          accepting={false}
+          participantInvite
+          error={callApi.mediaError ?? callApi.signalingError}
+          onAccept={() => void callApi.acceptParticipantInvite()}
+          onReject={() => void callApi.rejectParticipantInvite()}
+        />
+      )}
+
       {isOutgoing && remoteParticipant && (
         <OutgoingCallView
           callType={activeCall?.callType ?? (callApi.cameraEnabled ? "VIDEO" : "AUDIO")}
@@ -113,6 +129,7 @@ export function CallingProvider({
           remoteParticipant={remoteParticipant}
           localStream={callApi.localStream}
           remoteStream={callApi.remoteStream}
+          remoteStreams={callApi.remoteStreams}
           micMuted={callApi.micMuted}
           cameraEnabled={callApi.cameraEnabled}
           screenShareStream={callApi.screenShareStream}
@@ -132,7 +149,8 @@ export function CallingProvider({
           onToggleHold={callApi.toggleHold}
           onToggleCamera={callApi.toggleCamera}
           onToggleScreenShare={callApi.toggleScreenShare}
-          onSendDtmf={callApi.sendDtmfTone}
+          onInviteParticipant={callApi.inviteParticipant}
+          searchContacts={searchCallContacts}
           onSwitchMicrophone={callApi.switchMicrophone}
           onSwitchCamera={callApi.switchCamera}
           onEndCall={() => void callApi.endCall("completed")}

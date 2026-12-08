@@ -15,6 +15,9 @@ export interface CallDoc {
   endedBy?: string;
   endReason?: CallEndReason;
   heldBy?: string;
+  participants?: Array<{ id: string; displayName: string; avatarUrl?: string }>;
+  participantHistory?: Array<{ id: string; displayName: string; avatarUrl?: string }>;
+  pendingParticipants?: Array<{ id: string; displayName: string; avatarUrl?: string }>;
   callerSnapshot?: { id: string; displayName: string; avatarUrl?: string };
   receiverSnapshot?: { id: string; displayName: string; avatarUrl?: string };
   createdAt: Date;
@@ -49,6 +52,9 @@ const callSchema = new Schema<CallDoc>(
     },
     callerSnapshot: { type: participantSnapshotSchema },
     receiverSnapshot: { type: participantSnapshotSchema },
+    participants: { type: [participantSnapshotSchema], default: [] },
+    participantHistory: { type: [participantSnapshotSchema], default: [] },
+    pendingParticipants: { type: [participantSnapshotSchema], default: [] },
   },
   { timestamps: true }
 );
@@ -58,6 +64,7 @@ callSchema.index({ callerId: 1, createdAt: -1 });
 callSchema.index({ receiverId: 1, createdAt: -1 });
 callSchema.index({ status: 1, callerId: 1 });
 callSchema.index({ status: 1, receiverId: 1 });
+callSchema.index({ status: 1, "participants.id": 1 });
 callSchema.index({ createdAt: -1 });
 
 export const CallModel =

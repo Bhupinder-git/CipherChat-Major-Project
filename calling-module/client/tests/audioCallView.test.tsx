@@ -25,6 +25,7 @@ function renderAudioCall(remoteCameraEnabled = false) {
       remoteParticipant={{ id: "remote-user", displayName: "Remote user" }}
       localStream={null}
       remoteStream={null}
+      remoteStreams={{}}
       screenShareStream={null}
       screenSharing={false}
       screenShareStarting={false}
@@ -44,7 +45,8 @@ function renderAudioCall(remoteCameraEnabled = false) {
       onToggleHold={vi.fn(async () => true)}
       onToggleCamera={vi.fn()}
       onToggleScreenShare={vi.fn()}
-      onSendDtmf={vi.fn(() => true)}
+      onInviteParticipant={vi.fn(async () => true)}
+      searchContacts={vi.fn(async () => [])}
       onSwitchMicrophone={vi.fn()}
       onSwitchCamera={vi.fn()}
       onEndCall={vi.fn()}
@@ -53,7 +55,7 @@ function renderAudioCall(remoteCameraEnabled = false) {
 }
 
 describe("one-to-one audio call interface", () => {
-  it("renders working audio actions including camera, hold, keypad, and screen share", () => {
+  it("renders working audio actions including add-person, hold, and screen share", () => {
     const markup = renderAudioCall();
 
     expect(markup).toContain('aria-label="Turn on camera"');
@@ -62,7 +64,8 @@ describe("one-to-one audio call interface", () => {
     expect(markup).toContain('aria-label="Share screen"');
     expect(markup).toContain('aria-label="Open in-call notes"');
     expect(markup).toContain('aria-label="Audio output settings"');
-    expect(markup).toContain('aria-label="Open keypad"');
+    expect(markup).toContain('aria-label="Add person to call"');
+    expect(markup).not.toContain("Keypad");
     expect(markup).toContain('aria-label="End call"');
     expect(markup).toContain("call-audio-controls");
   });

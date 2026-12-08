@@ -28,11 +28,19 @@ export function useCall(manager: CallManager) {
   );
   const toggleHold = useCallback(() => manager.toggleHold(), [manager]);
   const sendDtmfTone = useCallback((tone: string) => manager.sendDtmfTone(tone), [manager]);
+  const inviteParticipant = useCallback(
+    (userId: string) => manager.inviteParticipant(userId),
+    [manager]
+  );
+  const acceptParticipantInvite = useCallback(() => manager.acceptParticipantInvite(), [manager]);
+  const rejectParticipantInvite = useCallback(() => manager.rejectParticipantInvite(), [manager]);
   const dismissEndedScreen = useCallback(() => manager.dismissEndedScreen(), [manager]);
 
   return {
     callState: snap.callState,
     activeCall: snap.activeCall,
+    participantInvite: snap.participantInvite,
+    remoteStreams: snap.remoteStreams,
     endedCall: snap.endedCall,
     remoteParticipant: snap.remoteParticipant,
     remoteMicMuted: snap.remoteMicMuted,
@@ -49,6 +57,9 @@ export function useCall(manager: CallManager) {
     endCall,
     toggleHold,
     sendDtmfTone,
+    inviteParticipant,
+    acceptParticipantInvite,
+    rejectParticipantInvite,
     dismissEndedScreen,
     apiService: manager.getApiService(),
     ...localMedia,

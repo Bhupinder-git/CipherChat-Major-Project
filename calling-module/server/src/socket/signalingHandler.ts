@@ -34,6 +34,10 @@ const endCallSchema = z.object({
   callId: uuidSchema,
   reason: z.enum(["completed", "rejected", "busy", "missed", "timeout", "cancelled", "disconnect", "error"]).optional(),
 });
+const participantInviteSchema = z.object({
+  callId: uuidSchema,
+  targetUserId: z.string().trim().min(1).max(128),
+});
 
 const offerAnswerSchema = z.object({
   callId: uuidSchema,
@@ -111,13 +115,23 @@ export function attachCallSignaling(deps: {
   const userSockets = new Map<string, Set<string>>();
   const groupCallSocketUsers = new Map<string, Map<string, Set<string>>>();
   const initiateLimiter = new SocketRateLimiter(env.CALL_INITIATE_RATE_MAX, 60_000);
+  const participantInviteLimiter = new SocketRateLimiter(env.CALL_INITIATE_RATE_MAX, 60_000);
 
   const emitToCallParticipants = <E extends keyof ServerToClientEvents>(
     call: CallRecord,
     event: E,
     payload: Parameters<ServerToClientEvents[E]>[0]
   ) => {
-    (ioTarget.to(`user:${call.callerId}`).to(`user:${call.receiverId}`) as any).emit(event, payload);
+    const participants = call.participants?.length
+      ? call.participants
+      : [{ id: call.callerId }, { id: call.receiverId }];
+    const recipientIds = new Set([
+      ...participants.map((participant) => participant.id),
+      ...(call.pendingParticipants ?? []).map((participant) => participant.id),
+    ]);
+    for (const participantId of recipientIds) {
+      (ioTarget.to(`user:${participantId}`) as any).emit(event, payload);
+    }
   };
   const emitToAuthorizedGroupParticipants = async <E extends keyof ServerToClientEvents>(
     call: GroupCallRecord,
@@ -165,6 +179,13 @@ export function attachCallSignaling(deps: {
         status: call.status,
         call,
         timestamp: new Date().toISOString(),
+      });
+    },
+    onCallParticipantLeft: (call, disconnectedUserId) => {
+      emitToCallParticipants(call, SOCKET_EVENTS.CALL_PARTICIPANT_LEFT, {
+        callId: call.callId,
+        call,
+        userId: disconnectedUserId,
       });
     },
   });
@@ -251,15 +272,15 @@ export function attachCallSignaling(deps: {
       socket.broadcast.emit(SOCKET_EVENTS.PRESENCE_UPDATE, { userId: uid, online: true });
     }
 
-    const active = await callService.handleParticipantReconnected(uid).catch(() => null);
-    if (active) {
+    void callService.handleParticipantReconnected(uid).then((active) => {
+      if (!active || !socket.connected) return;
       socket.emit(SOCKET_EVENTS.CALL_STATE, {
         callId: active.callId,
         status: active.status,
         call: active,
         timestamp: new Date().toISOString(),
       });
-    }
+    }).catch(() => null);
 
     socket.on(SOCKET_EVENTS.CALL_INITIATE, async (rawPayload, ack) => {
       try {
@@ -323,6 +344,89 @@ export function attachCallSignaling(deps: {
       }
     });
 
+    socket.on(SOCKET_EVENTS.CALL_INVITE_PARTICIPANT, async (rawPayload, ack) => {
+      try {
+        if (!participantInviteLimiter.allow(uid)) {
+          ack?.({ ok: false, error: "Too many call invitations. Please wait a moment.", code: "RATE_LIMITED" });
+          return;
+        }
+        const payload = participantInviteSchema.parse(rawPayload);
+        const result = await callService.inviteParticipant(payload.callId, uid, payload.targetUserId);
+        ack?.({ ok: true, call: result.call });
+        (ioTarget.to(`user:${result.invitee.id}`) as any).emit(SOCKET_EVENTS.CALL_PARTICIPANT_INVITE, {
+          callId: result.call.callId,
+          call: result.call,
+          caller: result.caller,
+        });
+        emitToCallParticipants(result.call, SOCKET_EVENTS.CALL_STATE, {
+          callId: result.call.callId,
+          status: result.call.status,
+          call: result.call,
+          timestamp: new Date().toISOString(),
+        });
+      } catch (err) {
+        handleErrorAck(ack, err);
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_PARTICIPANT_ACCEPT, async (rawPayload, ack) => {
+      try {
+        const { callId } = callIdOnlySchema.parse(rawPayload);
+        const { call, participant } = await callService.acceptParticipantInvite(callId, uid);
+        ack?.({ ok: true, call });
+        emitToCallParticipants(call, SOCKET_EVENTS.CALL_PARTICIPANT_JOINED, {
+          callId,
+          call,
+          participant,
+        });
+      } catch (err) {
+        handleErrorAck(ack, err);
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_PARTICIPANT_REJECT, async (rawPayload, ack) => {
+      try {
+        const { callId } = callIdOnlySchema.parse(rawPayload);
+        const call = await callService.rejectParticipantInvite(callId, uid);
+        ack?.({ ok: true, call });
+        emitToCallParticipants(call, SOCKET_EVENTS.CALL_PARTICIPANT_DECLINED, {
+          callId,
+          call,
+          userId: uid,
+        });
+      } catch (err) {
+        handleErrorAck(ack, err);
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_PARTICIPANT_LEAVE, async (rawPayload, ack) => {
+      try {
+        const payload = endCallSchema.parse(rawPayload);
+        const result = await callService.leaveParticipant(
+          payload.callId,
+          uid,
+          payload.reason ?? "completed"
+        );
+        ack?.({ ok: true, call: result.call });
+        if (result.call.status === "ENDED" || result.call.status === "FAILED") {
+          emitToCallParticipants(result.call, SOCKET_EVENTS.CALL_END, {
+            callId: result.call.callId,
+            endedBy: uid,
+            reason: result.call.endReason ?? "completed",
+            call: result.call,
+          });
+        } else {
+          emitToCallParticipants(result.call, SOCKET_EVENTS.CALL_PARTICIPANT_LEFT, {
+            callId: result.call.callId,
+            call: result.call,
+            userId: uid,
+          });
+        }
+      } catch (err) {
+        handleErrorAck(ack, err);
+      }
+    });
+
     socket.on(SOCKET_EVENTS.CALL_REJECT, async (rawPayload, ack) => {
       try {
         const { callId } = callIdOnlySchema.parse(rawPayload);
@@ -372,6 +476,21 @@ export function attachCallSignaling(deps: {
     socket.on(SOCKET_EVENTS.CALL_END, async (rawPayload, ack) => {
       try {
         const payload = endCallSchema.parse(rawPayload);
+        const activeCall = await callService.getCallById(payload.callId);
+        if (activeCall && (activeCall.participants?.length ?? 2) > 2) {
+          const result = await callService.leaveParticipant(
+            payload.callId,
+            uid,
+            payload.reason ?? "completed"
+          );
+          ack?.({ ok: true, call: result.call });
+          emitToCallParticipants(result.call, SOCKET_EVENTS.CALL_PARTICIPANT_LEFT, {
+            callId: result.call.callId,
+            call: result.call,
+            userId: uid,
+          });
+          return;
+        }
         const { call, previousStatus } = await callService.endCall(
           payload.callId,
           uid,
@@ -508,9 +627,9 @@ export function attachCallSignaling(deps: {
       try {
         const payload = mediaStateSchema.parse(rawPayload);
         const active = await callService.getCallById(payload.callId);
-        if (!active || (active.callerId !== uid && active.receiverId !== uid)) return;
-        const peerId = active.callerId === uid ? active.receiverId : active.callerId;
-        (ioTarget.to(`user:${peerId}`) as any).emit(SOCKET_EVENTS.CALL_MEDIA_STATE, {
+        if (!active || !(active.participants ?? []).some((participant) => participant.id === uid)) return;
+        const peers = (active.participants ?? []).filter((participant) => participant.id !== uid);
+        for (const peer of peers) (ioTarget.to(`user:${peer.id}`) as any).emit(SOCKET_EVENTS.CALL_MEDIA_STATE, {
           callId: payload.callId,
           userId: uid,
           micMuted: payload.micMuted,
