@@ -1,61 +1,75 @@
 import React from "react";
-import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { CallRecord } from "@cipherchat-calling/shared";
 import { ActiveCallView } from "../src/components/ActiveCallView";
 
-const call = {
-  callId: "call-1",
-  callerId: "local-user",
-  receiverId: "remote-user",
-  callType: "VIDEO",
+const baseCall: CallRecord = {
+  callId: "call-id",
+  callerId: "current-user",
+  receiverId: "other-user",
+  callType: "AUDIO",
   status: "CONNECTED",
-  startedAt: new Date(0).toISOString(),
+  startedAt: "2026-01-01T10:00:00.000Z",
   duration: 0,
-  createdAt: new Date(0).toISOString(),
-  updatedAt: new Date(0).toISOString(),
-} as CallRecord;
+  createdAt: "2026-01-01T10:00:00.000Z",
+  updatedAt: "2026-01-01T10:00:00.000Z",
+};
 
-describe("active call video controls", () => {
-  it("renders screen-share and pin controls with touch-sized responsive control styling", () => {
-    const markup = renderToStaticMarkup(
-      <ActiveCallView
-        call={call}
-        status="CONNECTED"
-        remoteParticipant={{ id: "remote-user", displayName: "Remote user" }}
-        localStream={null}
-        remoteStream={null}
-        screenShareStream={null}
-        screenSharing={false}
-        screenShareStarting={false}
-        screenShareUnavailableReason={null}
-        micMuted={false}
-        cameraEnabled={true}
-        remoteMicMuted={false}
-        remoteCameraEnabled={true}
-        durationSeconds={1}
-        connectionQuality="good"
-        mediaError={null}
-        devices={{ audioInputs: [], videoInputs: [], audioOutputs: [] }}
-        selectedAudioInputId=""
-        selectedVideoInputId=""
-        onToggleMute={() => undefined}
-        onToggleCamera={() => undefined}
-        onToggleScreenShare={() => undefined}
-        onSwitchMicrophone={() => undefined}
-        onSwitchCamera={() => undefined}
-        onEndCall={() => undefined}
-      />
-    );
-    const styles = readFileSync(new URL("../src/call-overlay.css", import.meta.url), "utf8");
+function renderCall(call: CallRecord) {
+  return renderToStaticMarkup(
+    <ActiveCallView
+      call={call}
+      currentUserId="current-user"
+      status="CONNECTED"
+      remoteParticipant={{ id: "other-user", displayName: "Other" }}
+      localStream={null}
+      remoteStream={null}
+      micMuted={false}
+      cameraEnabled={false}
+      remoteMicMuted={false}
+      remoteCameraEnabled={false}
+      durationSeconds={12}
+      connectionQuality="good"
+      mediaError={null}
+      callError={null}
+      devices={{ audioInputs: [], videoInputs: [], audioOutputs: [] }}
+      selectedAudioInputId=""
+      selectedVideoInputId=""
+      onToggleMute={() => {}}
+      onToggleHold={async () => true}
+      onToggleCamera={() => {}}
+      onSwitchMicrophone={() => {}}
+      onSwitchCamera={() => {}}
+      onEndCall={() => {}}
+    />
+  );
+}
 
-    expect(markup).toContain('aria-label="Share screen"');
-    expect(markup).toContain('aria-label="Pin your video"');
-    expect(markup).toContain("call-control-bar");
-    expect(markup).toContain("call-secondary-control");
-    expect(styles).toMatch(/@media \(max-width: 480px\)[\s\S]*?\.call-control-bar/);
-    expect(styles).toMatch(/@media \(max-width: 480px\)[\s\S]*?\.call-secondary-control\s*\{[^}]*width:\s*2\.75rem/);
-    expect(styles).toContain("env(safe-area-inset-bottom)");
+describe("ActiveCallView controls", () => {
+  it("keeps audio hold distinct and exposes thumb-sized controls in a safe-area footer", () => {
+    const markup = renderCall(baseCall);
+    expect(markup).toContain('aria-label="Put call on hold"');
+    expect(markup).toContain('aria-label="Mute microphone"');
+    expect(markup).toContain('aria-label="End call"');
+    expect(markup).toContain("min-w-12 min-h-12");
+    expect(markup).toContain("env(safe-area-inset-bottom)");
+    expect(markup).not.toContain('aria-label="Turn off camera"');
+  });
+
+  it("offers Resume only to the participant who placed the call on hold", () => {
+    const ownHold = renderCall({ ...baseCall, heldBy: "current-user" });
+    const peerHold = renderCall({ ...baseCall, heldBy: "other-user" });
+    expect(ownHold).toContain('aria-label="Resume call"');
+    expect(ownHold).toContain("You put the call on hold");
+    expect(peerHold).toContain('aria-label="Call on hold by Other"');
+    expect(peerHold).toContain("disabled=\"\"");
+    expect(peerHold).toContain("Other put the call on hold");
+  });
+
+  it("does not render Hold controls for video calls", () => {
+    const markup = renderCall({ ...baseCall, callType: "VIDEO" });
+    expect(markup).not.toContain('aria-label="Put the call on hold"');
+    expect(markup).toContain('aria-label="Turn on camera"');
   });
 });
