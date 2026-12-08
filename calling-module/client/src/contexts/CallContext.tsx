@@ -132,6 +132,7 @@ export function CallingProvider({
           onToggleHold={callApi.toggleHold}
           onToggleCamera={callApi.toggleCamera}
           onToggleScreenShare={callApi.toggleScreenShare}
+          onSendDtmf={callApi.sendDtmfTone}
           onSwitchMicrophone={callApi.switchMicrophone}
           onSwitchCamera={callApi.switchCamera}
           onEndCall={() => void callApi.endCall("completed")}

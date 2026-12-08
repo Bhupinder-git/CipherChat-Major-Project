@@ -1,7 +1,3 @@
-:root {
-  color-scheme: dark;
-}
-
 .glass-panel {
   background: var(--glass-card, rgba(28, 32, 66, 0.85));
   border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.12));
@@ -16,23 +12,18 @@
 }
 
 .call-overlay {
-  --call-foreground: #f2f4f8;
-  --call-secondary: #c8c1ea;
-  --call-muted: #a9b0c7;
-  --call-accent: #1e90ff;
-  --call-stage: #090b1d;
-  --call-control-hover: rgba(255, 255, 255, 0.14);
+  --call-foreground: var(--ghost-text, #f2f4f8);
+  --call-secondary: var(--ghost-muted, #b0b6bf);
+  --call-muted: var(--ghost-muted, #b0b6bf);
+  --call-accent: var(--gc-accent, #8ab4f8);
+  --call-stage: var(--glass-conversation, #111315);
+  --call-control-hover: var(--row-hover, rgba(255, 255, 255, 0.06));
+  --call-control-active: var(--row-selected, rgba(255, 255, 255, 0.12));
+  --call-danger: var(--gc-danger, #ff453a);
+  --call-positive: var(--gc-online, #30d158);
+  --call-warning: var(--gc-warning, #ff9f0a);
   color: var(--call-foreground);
-  background: var(--gc-bg-mesh, linear-gradient(145deg, #090b1d, #19173b));
-}
-
-:root[data-theme="light"] .call-overlay {
-  --call-foreground: #01161e;
-  --call-secondary: #284b59;
-  --call-muted: #476571;
-  --call-accent: #124559;
-  --call-stage: #d8e5d6;
-  --call-control-hover: rgba(1, 22, 30, 0.08);
+  background: var(--gc-bg-mesh, #111315);
 }
 
 .call-backdrop {
@@ -86,22 +77,14 @@
 }
 
 .call-control--muted {
-  color: #b42332;
-  background: rgba(255, 69, 58, 0.14);
-  border-color: rgba(255, 69, 58, 0.3);
-}
-
-:root[data-theme="dark"] .call-control--muted {
-  color: #fecaca;
+  color: var(--call-danger);
+  background: color-mix(in srgb, var(--call-danger) 16%, transparent);
+  border-color: color-mix(in srgb, var(--call-danger) 34%, transparent);
 }
 
 .call-pill-danger {
-  color: #b42332;
-  background: rgba(255, 69, 58, 0.12);
-}
-
-:root[data-theme="dark"] .call-pill-danger {
-  color: #fecaca;
+  color: var(--call-danger);
+  background: color-mix(in srgb, var(--call-danger) 14%, transparent);
 }
 
 .call-select {
@@ -113,11 +96,7 @@
 
 .call-select option {
   color: var(--call-foreground);
-  background: var(--surface-modal, #181c3a);
-}
-
-:root[data-theme="light"] .call-select option {
-  background: #eff6e0;
+  background: var(--surface-modal, #1e2023);
 }
 
 .call-video-tile {
@@ -150,8 +129,9 @@
   overflow: hidden;
   padding: 0.2rem 0.45rem;
   border-radius: 999px;
-  color: #fff;
-  background: rgba(8, 10, 25, 0.72);
+  color: var(--call-foreground);
+  background: var(--glass-card, #1e2023);
+  border: 1px solid var(--glass-border);
   font-size: 0.65rem;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -201,7 +181,7 @@
 }
 
 .call-avatar-fallback {
-  background: linear-gradient(135deg, var(--gc-accent, #1e90ff), #4e8eff);
+  background: var(--gc-accent, #8ab4f8);
   color: var(--gc-on-accent, #fff);
 }
 
@@ -211,48 +191,44 @@
 
 .call-danger-button {
   color: #fff;
-  background: #dc3545;
+  background: var(--call-danger);
   transition: background-color 180ms ease, transform 180ms ease;
 }
 
 .call-danger-button:hover {
-  background: #c82333;
+  filter: brightness(0.92);
 }
 
 .call-accept-button {
   color: #fff;
-  background: #16834a;
+  background: var(--call-positive);
   transition: background-color 180ms ease, transform 180ms ease;
 }
 
 .call-accept-button:hover {
-  background: #116d3d;
+  filter: brightness(0.92);
 }
 
 .call-quality--excellent {
-  color: #34d399;
+  color: var(--call-positive);
 }
 
 .call-quality--good {
-  color: #38bdf8;
+  color: var(--call-accent);
 }
 
 .call-quality--poor {
-  color: #fbbf24;
+  color: var(--call-warning);
 }
 
 .call-quality--disconnected {
-  color: #fbbf24;
+  color: var(--call-warning);
 }
 
 .call-alert-warning {
-  color: #854d0e;
-  background: rgba(245, 158, 11, 0.16);
-  border: 1px solid rgba(245, 158, 11, 0.32);
-}
-
-:root[data-theme="dark"] .call-alert-warning {
-  color: #fde68a;
+  color: var(--call-warning);
+  background: color-mix(in srgb, var(--call-warning) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--call-warning) 34%, transparent);
 }
 
 .ring-pulse {
@@ -261,13 +237,224 @@
 
 @keyframes call-ring-pulse {
   0% {
-    box-shadow: 0 0 0 0 rgba(30, 144, 255, 0.42);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--call-accent) 42%, transparent);
   }
   70% {
-    box-shadow: 0 0 0 18px rgba(30, 144, 255, 0);
+    box-shadow: 0 0 0 18px color-mix(in srgb, var(--call-accent) 0%, transparent);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(30, 144, 255, 0);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--call-accent) 0%, transparent);
+  }
+}
+
+.call-audio-layout {
+  position: relative;
+  display: flex;
+  width: min(100%, 34rem);
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: clamp(1rem, 5vh, 3rem) 0;
+}
+
+.call-audio-stage {
+  width: min(100%, 42rem);
+  margin-right: auto;
+  margin-left: auto;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-conversation, #111315);
+}
+
+.call-audio-footer {
+  z-index: 20;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(0.65rem, 2vh, 1rem);
+  padding-bottom: max(0.25rem, env(safe-area-inset-bottom));
+}
+
+.call-audio-wallpaper {
+  position: absolute;
+  inset: -1.5rem;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 50% 34%, color-mix(in srgb, var(--call-accent) 18%, transparent), transparent 58%),
+    radial-gradient(ellipse at 50% 82%, color-mix(in srgb, var(--call-foreground) 7%, transparent), transparent 62%);
+  filter: blur(1rem);
+}
+
+.call-audio-identity,
+.call-audio-controls,
+.call-audio-bottom-controls {
+  position: relative;
+  z-index: 1;
+}
+
+.call-audio-identity {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.65rem;
+  text-align: center;
+}
+
+.call-audio-controls {
+  display: grid;
+  width: min(100%, 25rem);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(0.5rem, 2vw, 1rem);
+}
+
+.call-audio-action {
+  display: flex;
+  min-width: 0;
+  min-height: clamp(5.25rem, 12vh, 6.25rem);
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  border-radius: 1.25rem;
+  padding: 0.65rem 0.35rem;
+  color: var(--call-foreground);
+  background: color-mix(in srgb, var(--glass-card) 86%, transparent);
+  border: 1px solid var(--glass-border);
+  transition: background-color 180ms ease, border-color 180ms ease, transform 180ms ease;
+}
+
+.call-audio-action:hover {
+  background: var(--call-control-hover);
+}
+
+.call-audio-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.call-audio-action[aria-pressed="true"] {
+  background: var(--call-control-active);
+  border-color: var(--glass-border-strong);
+}
+
+.call-audio-action--muted[aria-pressed="true"] {
+  color: var(--call-danger);
+  background: color-mix(in srgb, var(--call-danger) 16%, transparent);
+  border-color: color-mix(in srgb, var(--call-danger) 34%, transparent);
+}
+
+.call-audio-action:focus-visible,
+.call-audio-bottom-control:focus-visible {
+  outline: 2px solid var(--call-accent);
+  outline-offset: 3px;
+}
+
+.call-audio-action-label {
+  overflow: hidden;
+  max-width: 100%;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.call-audio-bottom-controls {
+  display: flex;
+  width: min(100%, 25rem);
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.call-audio-bottom-control {
+  display: inline-flex;
+  width: 3.75rem;
+  height: 3.75rem;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--glass-border);
+  border-radius: 9999px;
+  color: var(--call-foreground);
+  background: color-mix(in srgb, var(--glass-card) 86%, transparent);
+}
+
+.call-audio-bottom-control:hover {
+  background: var(--call-control-hover);
+}
+
+.call-audio-popover {
+  position: absolute;
+  z-index: 30;
+  right: 0.75rem;
+  bottom: 1rem;
+  left: 0.75rem;
+  max-height: min(55vh, 25rem);
+  overflow-y: auto;
+}
+
+.call-tone-error {
+  color: var(--call-warning);
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+.call-group-tile {
+  border: 1px solid var(--glass-border);
+  background: var(--glass-conversation, #111315);
+}
+
+.call-group-label {
+  color: var(--call-foreground);
+  background: var(--glass-card, #1e2023);
+  border: 1px solid var(--glass-border);
+}
+
+.call-group-divider {
+  border-color: var(--glass-border);
+}
+
+.call-group-hand-active {
+  color: var(--gc-on-accent, #111315);
+  background: var(--call-warning);
+}
+
+.call-group-chat-input:focus-visible {
+  outline: 2px solid var(--call-accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .call-audio-stage {
+    margin-top: 0.25rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .call-audio-footer {
+    gap: 0.5rem;
+  }
+
+  .call-audio-layout {
+    width: 100%;
+    padding: 1rem 0 max(0.75rem, env(safe-area-inset-bottom));
+  }
+
+  .call-audio-controls,
+  .call-audio-bottom-controls {
+    width: min(100%, 22rem);
+  }
+
+  .call-audio-action {
+    min-height: 4.75rem;
+    border-radius: 1rem;
+  }
+
+  .call-audio-bottom-control {
+    width: 3.25rem;
+    height: 3.25rem;
   }
 }
 

@@ -2,6 +2,7 @@ import React from "react";
 import { Phone, PhoneOff, Video } from "lucide-react";
 import type { CallParticipantProfile, CallRecord } from "@cipherchat-calling/shared";
 import { AvatarBadge } from "./AvatarBadge";
+import { useCallRingtone } from "../hooks/useCallRingtone";
 
 export function IncomingCallModal({
   call,
@@ -17,6 +18,7 @@ export function IncomingCallModal({
   onReject: () => void;
 }) {
   const isVideo = call.callType === "VIDEO";
+  const ringtoneError = useCallRingtone(!accepting, "incoming");
 
   return (
     <div
@@ -39,6 +41,7 @@ export function IncomingCallModal({
             {accepting ? "Connecting media…" : isVideo ? "Wants to start a video call" : "Wants to start an audio call"}
           </p>
         </div>
+        {ringtoneError && <p role="status" className="call-tone-error">{ringtoneError}</p>}
 
         <div className="w-full grid grid-cols-2 gap-4 pt-2">
           <button

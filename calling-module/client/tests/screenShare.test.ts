@@ -85,6 +85,38 @@ function setupCall(cameraEnabled = true, micMuted = false) {
   return { manager, camera, microphone, sender, localStream };
 }
 
+function setupAudioCall() {
+  const manager = new CallManager(adapter);
+  const microphone = new MockTrack("audio");
+  const localStream = new MockStream([microphone]);
+  const sender = {
+    track: null as MockTrack | null,
+    replaceTrack: vi.fn(async (track: MockTrack | null) => {
+      sender.track = track;
+    }),
+  };
+  const internals = manager as unknown as {
+    snapshot: CallManagerSnapshot;
+    pc: RTCPeerConnection;
+  };
+  internals.snapshot = {
+    ...manager.getSnapshot(),
+    callState: "CONNECTED",
+    activeCall: { ...activeVideoCall, callType: "AUDIO" },
+    localStream: localStream as unknown as MediaStream,
+    cameraEnabled: false,
+  };
+  internals.pc = {
+    getSenders: () => [],
+    getTransceivers: () => [{
+      receiver: { track: { kind: "video" } },
+      sender,
+    }],
+    close: () => undefined,
+  } as unknown as RTCPeerConnection;
+  return { manager, sender, microphone };
+}
+
 const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
 
 afterEach(() => {
@@ -175,6 +207,25 @@ describe("screen sharing lifecycle", () => {
 
     expect(await manager.startScreenShare()).toBe(false);
     expect(manager.getSnapshot().mediaError).toMatch(/screen sharing was denied or cancelled/i);
+    expect(manager.getSnapshot().screenSharing).toBe(false);
+  });
+
+  it("shares the screen during an audio call through its negotiated video transceiver", async () => {
+    const display = new MockTrack("video");
+    const displayStream = new MockStream([display]);
+    vi.stubGlobal("navigator", {
+      userAgent: "Desktop browser",
+      mediaDevices: { getDisplayMedia: vi.fn(async () => displayStream) },
+    });
+    const { manager, sender } = setupAudioCall();
+
+    expect(await manager.startScreenShare()).toBe(true);
+    expect(sender.replaceTrack).toHaveBeenLastCalledWith(display);
+    expect(manager.getSnapshot().screenSharing).toBe(true);
+
+    await manager.stopScreenShare();
+    expect(sender.replaceTrack).toHaveBeenLastCalledWith(null);
+    expect(display.readyState).toBe("ended");
     expect(manager.getSnapshot().screenSharing).toBe(false);
   });
 });

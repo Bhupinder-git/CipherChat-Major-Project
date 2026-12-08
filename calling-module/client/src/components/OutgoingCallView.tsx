@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from "react";
 import { AlertTriangle, Phone, PhoneOff, Video } from "lucide-react";
 import type { CallParticipantProfile, CallStatus, CallType } from "@cipherchat-calling/shared";
 import { AvatarBadge } from "./AvatarBadge";
+import { useCallRingtone } from "../hooks/useCallRingtone";
 
 export function OutgoingCallView({
   callType,
@@ -22,6 +23,7 @@ export function OutgoingCallView({
 }) {
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const isVideo = callType === "VIDEO";
+  const ringtoneError = useCallRingtone(status === "RINGING", "outgoing");
 
   useEffect(() => {
     if (localVideoRef.current) {
@@ -63,10 +65,11 @@ export function OutgoingCallView({
 
         <div>
           <h2 className="text-2xl font-semibold call-text-primary">{recipient.displayName}</h2>
-          <p className="text-sm call-text-secondary mt-1">
+          <p className="text-sm call-text-secondary mt-1" aria-live="polite">
             {status === "INITIATING" ? "Preparing media & calling…" : "Ringing… waiting for answer"}
           </p>
         </div>
+        {ringtoneError && <p role="status" className="call-tone-error">{ringtoneError}</p>}
 
         {mediaError && (
           <div className="call-alert-warning w-full rounded-xl px-3 py-2 text-xs flex items-center gap-2 text-left">

@@ -27,6 +27,7 @@ export function useCall(manager: CallManager) {
     [manager]
   );
   const toggleHold = useCallback(() => manager.toggleHold(), [manager]);
+  const sendDtmfTone = useCallback((tone: string) => manager.sendDtmfTone(tone), [manager]);
   const dismissEndedScreen = useCallback(() => manager.dismissEndedScreen(), [manager]);
 
   return {
@@ -47,6 +48,7 @@ export function useCall(manager: CallManager) {
     cancelCall,
     endCall,
     toggleHold,
+    sendDtmfTone,
     dismissEndedScreen,
     apiService: manager.getApiService(),
     ...localMedia,

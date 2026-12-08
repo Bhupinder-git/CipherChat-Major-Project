@@ -100,6 +100,15 @@ function getVideoConstraints(deviceId?: string): MediaTrackConstraints {
   };
 }
 
+function getVideoSender(pc: RTCPeerConnection | null): RTCRtpSender | null {
+  if (!pc) return null;
+  return (
+    pc.getSenders().find((sender) => sender.track?.kind === "video") ??
+    pc.getTransceivers().find((transceiver) => transceiver.receiver.track.kind === "video")?.sender ??
+    null
+  );
+}
+
 export class CallManager {
   private snapshot: CallManagerSnapshot = { ...DEFAULT_SNAPSHOT };
   private readonly listeners = new Set<() => void>();
@@ -410,6 +419,30 @@ export class CallManager {
     }
   }
 
+  sendDtmfTone(tone: string): boolean {
+    if (!/^[0-9*#]$/.test(tone)) {
+      this.setSnapshot({ signalingError: "Choose a valid keypad tone." });
+      return false;
+    }
+
+    const sender = this.pc?.getSenders().find((candidate) => candidate.track?.kind === "audio");
+    if (!sender?.dtmf?.canInsertDTMF) {
+      this.setSnapshot({ signalingError: "Keypad tones are not supported by this browser." });
+      return false;
+    }
+
+    try {
+      sender.dtmf.insertDTMF(tone);
+      this.setSnapshot({ signalingError: null });
+      return true;
+    } catch (error) {
+      this.setSnapshot({
+        signalingError: error instanceof Error ? error.message : "Unable to send keypad tone.",
+      });
+      return false;
+    }
+  }
+
   async toggleHold(): Promise<boolean> {
     const call = this.snapshot.activeCall;
     if (!call || call.callType !== "AUDIO" || this.snapshot.callState !== "CONNECTED") return false;
@@ -454,10 +487,17 @@ export class CallManager {
         if (newTrack) {
           newTrack.contentHint = "motion";
           stream.addTrack(newTrack);
-          const videoSender = this.pc?.getSenders().find((s) => s.track?.kind === "video");
+          const videoSender = getVideoSender(this.pc);
           if (videoSender) await videoSender.replaceTrack(newTrack);
           else this.pc?.addTrack(newTrack, stream);
           this.setSnapshot({ cameraEnabled: true, mediaError: null });
+          if (this.snapshot.activeCall) {
+            this.signaling.sendMediaState({
+              callId: this.snapshot.activeCall.callId,
+              micMuted: this.snapshot.micMuted,
+              cameraEnabled: true,
+            });
+          }
         }
       } catch (err) {
         this.setSnapshot({ mediaError: mapMediaError(err, "VIDEO") });
@@ -499,18 +539,24 @@ export class CallManager {
       return false;
     }
     const call = this.snapshot.activeCall;
-    if (!call || call.callType !== "VIDEO" || !this.pc) {
-      this.setSnapshot({ mediaError: "Screen sharing is available after a video call connects." });
+    if (!call || !this.pc) {
+      this.setSnapshot({ mediaError: "Screen sharing is available after a call connects." });
       return false;
     }
 
-    const sender = this.pc.getSenders().find((candidate) => candidate.track?.kind === "video");
+    const sender = getVideoSender(this.pc);
     const cameraTrack = sender?.track ?? null;
     if (!sender || !cameraTrack) {
-      this.setSnapshot({
-        mediaError: "Turn on your camera before sharing so the video call can carry your screen.",
-      });
-      return false;
+      if (call.callType === "VIDEO") {
+        this.setSnapshot({
+          mediaError: "Turn on your camera before sharing so the video call can carry your screen.",
+        });
+        return false;
+      }
+      if (!sender) {
+        this.setSnapshot({ mediaError: "This call does not support screen sharing." });
+        return false;
+      }
     }
 
     const requestId = ++this.screenShareRequestId;
@@ -670,7 +716,7 @@ export class CallManager {
         t.stop();
       });
       stream.addTrack(newTrack);
-      const sender = this.pc?.getSenders().find((s) => s.track?.kind === "video");
+      const sender = getVideoSender(this.pc);
       if (this.snapshot.screenSharing) {
         this.cameraTrackBeforeShare = newTrack;
       } else if (sender) {
@@ -711,6 +757,9 @@ export class CallManager {
 
     for (const track of localStream.getTracks()) {
       pc.addTrack(track, localStream);
+    }
+    if (this.snapshot.activeCall?.callType === "AUDIO") {
+      pc.addTransceiver("video", { direction: "sendrecv" });
     }
 
     pc.ontrack = (event) => {
