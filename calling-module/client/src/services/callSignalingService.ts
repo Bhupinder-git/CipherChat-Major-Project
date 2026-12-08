@@ -3,6 +3,7 @@ import {
   type CallAckResponse,
   type CallAuthAdapter,
   type CallEndReason,
+  type CallReaction,
   type CallType,
   type ClientToServerEvents,
   type RTCIceCandidatePayload,
@@ -160,7 +161,25 @@ export class CallSignalingService {
     this.socket?.emit(SOCKET_EVENTS.CALL_CONNECTED, { callId });
   }
 
-  sendMediaState(params: { callId: string; micMuted: boolean; cameraEnabled: boolean }) {
+  sendMediaState(params: { callId: string; micMuted: boolean; cameraEnabled: boolean; screenSharing?: boolean }) {
     this.socket?.emit(SOCKET_EVENTS.CALL_MEDIA_STATE, params);
+  }
+
+  setHandRaised(callId: string, handRaised: boolean) {
+    return this.emitWithAck((ack) => {
+      this.socket?.emit(SOCKET_EVENTS.CALL_HAND_RAISE, { callId, handRaised }, ack);
+    });
+  }
+
+  sendReaction(callId: string, reaction: CallReaction) {
+    return this.emitWithAck((ack) => {
+      this.socket?.emit(SOCKET_EVENTS.CALL_REACTION, { callId, reaction }, ack);
+    });
+  }
+
+  sendMessage(callId: string, text: string) {
+    return this.emitWithAck((ack) => {
+      this.socket?.emit(SOCKET_EVENTS.CALL_MESSAGE, { callId, text }, ack);
+    });
   }
 }

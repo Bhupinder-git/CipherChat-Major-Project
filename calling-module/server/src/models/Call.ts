@@ -1,5 +1,12 @@
 import mongoose, { Schema } from "mongoose";
-import { CALL_STATES, type CallEndReason, type CallStatus, type CallType } from "@cipherchat-calling/shared";
+import {
+  CALL_STATES,
+  type CallEndReason,
+  type CallMessage,
+  type CallParticipantMediaState,
+  type CallStatus,
+  type CallType,
+} from "@cipherchat-calling/shared";
 
 export interface CallDoc {
   _id: mongoose.Types.ObjectId;
@@ -18,6 +25,9 @@ export interface CallDoc {
   participants?: Array<{ id: string; displayName: string; avatarUrl?: string }>;
   participantHistory?: Array<{ id: string; displayName: string; avatarUrl?: string }>;
   pendingParticipants?: Array<{ id: string; displayName: string; avatarUrl?: string }>;
+  participantMediaStates?: CallParticipantMediaState[];
+  messages?: CallMessage[];
+  raisedHands?: string[];
   callerSnapshot?: { id: string; displayName: string; avatarUrl?: string };
   receiverSnapshot?: { id: string; displayName: string; avatarUrl?: string };
   createdAt: Date;
@@ -29,6 +39,25 @@ const participantSnapshotSchema = new Schema(
     id: { type: String, required: true },
     displayName: { type: String, required: true },
     avatarUrl: { type: String },
+  },
+  { _id: false }
+);
+const participantMediaStateSchema = new Schema(
+  {
+    id: { type: String, required: true },
+    micMuted: { type: Boolean, default: false },
+    cameraEnabled: { type: Boolean, default: false },
+    screenSharing: { type: Boolean, default: false },
+  },
+  { _id: false }
+);
+const callMessageSchema = new Schema(
+  {
+    id: { type: String, required: true },
+    senderId: { type: String, required: true },
+    senderName: { type: String, required: true },
+    text: { type: String, required: true, maxlength: 1000 },
+    createdAt: { type: Date, required: true },
   },
   { _id: false }
 );
@@ -55,6 +84,9 @@ const callSchema = new Schema<CallDoc>(
     participants: { type: [participantSnapshotSchema], default: [] },
     participantHistory: { type: [participantSnapshotSchema], default: [] },
     pendingParticipants: { type: [participantSnapshotSchema], default: [] },
+    participantMediaStates: { type: [participantMediaStateSchema], default: [] },
+    messages: { type: [callMessageSchema], default: [] },
+    raisedHands: { type: [String], default: [] },
   },
   { timestamps: true }
 );

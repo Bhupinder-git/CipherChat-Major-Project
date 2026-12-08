@@ -140,6 +140,7 @@ export function CallingProvider({
           remoteCameraEnabled={callApi.remoteCameraEnabled}
           durationSeconds={callApi.durationSeconds}
           connectionQuality={callApi.connectionQuality}
+          latestReaction={callApi.latestReaction}
           mediaError={callApi.mediaError}
           callError={callApi.signalingError}
           devices={callApi.devices}
@@ -153,6 +154,9 @@ export function CallingProvider({
           searchContacts={searchCallContacts}
           onSwitchMicrophone={callApi.switchMicrophone}
           onSwitchCamera={callApi.switchCamera}
+          onToggleHandRaise={callApi.toggleHandRaise}
+          onSendReaction={callApi.sendReaction}
+          onSendMessage={callApi.sendMessage}
           onEndCall={() => void callApi.endCall("completed")}
         />
       )}

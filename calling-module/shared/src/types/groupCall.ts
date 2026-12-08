@@ -2,6 +2,9 @@ import type { CallParticipantProfile, CallType } from "./call.js";
 
 export interface GroupCallParticipant extends CallParticipantProfile {
   handRaised: boolean;
+  micMuted?: boolean;
+  cameraEnabled?: boolean;
+  screenSharing?: boolean;
 }
 
 export interface GroupCallMessage {

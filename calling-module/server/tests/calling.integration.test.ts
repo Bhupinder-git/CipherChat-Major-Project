@@ -312,6 +312,52 @@ describe("Standalone Calling Module – Backend & Signalling Integration", () =>
       expect((await c.agent.get(`/api/calls/${callId}`)).status).toBe(200);
       expect((await d.agent.get(`/api/calls/${callId}`)).status).toBe(403);
 
+      const mediaStateEvent = waitForEvent<any>(sA, "call:media-state");
+      sC.emit("call:media-state", {
+        callId,
+        micMuted: true,
+        cameraEnabled: true,
+        screenSharing: true,
+      });
+      const mediaState = await mediaStateEvent;
+      expect(mediaState.userId).toBe(c.user.id);
+      expect(mediaState.call.participantMediaStates).toContainEqual({
+        id: c.user.id,
+        micMuted: true,
+        cameraEnabled: true,
+        screenSharing: true,
+      });
+
+      const handStateEvent = waitForEvent<any>(sA, "call:hand-state");
+      const handState = await emitAck<any>(sC, "call:hand-raise", { callId, handRaised: true });
+      expect(handState.ok).toBe(true);
+      expect(handState.call.raisedHands).toContain(c.user.id);
+      expect((await handStateEvent).handRaised).toBe(true);
+
+      const reactionEvent = waitForEvent<any>(sB, "call:reaction");
+      const reactionAck = await emitAck<any>(sC, "call:reaction", { callId, reaction: "👏" });
+      expect(reactionAck.ok).toBe(true);
+      expect((await reactionEvent).userId).toBe(c.user.id);
+
+      const messageEvent = waitForEvent<any>(sB, "call:message");
+      const messageAck = await emitAck<any>(sC, "call:message", { callId, text: "Shared only in this call" });
+      expect(messageAck.ok).toBe(true);
+      expect(messageAck.call.messages[messageAck.call.messages.length - 1].text).toBe("Shared only in this call");
+      expect((await messageEvent).message.senderId).toBe(c.user.id);
+
+      const unauthorizedMessage = await emitAck<any>(sD, "call:message", {
+        callId,
+        text: "This user is not in the call",
+      });
+      expect(unauthorizedMessage.ok).toBe(false);
+      expect(unauthorizedMessage.code).toBe("UNAUTHORIZED");
+      const unauthorizedHandRaise = await emitAck<any>(sD, "call:hand-raise", {
+        callId,
+        handRaised: true,
+      });
+      expect(unauthorizedHandRaise.ok).toBe(false);
+      expect(unauthorizedHandRaise.code).toBe("UNAUTHORIZED");
+
       const offerP = waitForEvent<any>(sA, "call:offer");
       const offerAck = await emitAck<any>(sC, "call:offer", {
         callId,

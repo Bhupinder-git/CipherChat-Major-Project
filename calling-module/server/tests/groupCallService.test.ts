@@ -44,6 +44,15 @@ class MemoryGroupCalls implements GroupCallRepository {
     participant.handRaised = handRaised;
     return call;
   }
+  async setMediaState(callId: string, userId: string, state: { micMuted: boolean; cameraEnabled: boolean; screenSharing?: boolean }) {
+    const call = this.calls.get(callId);
+    const participant = call?.participants.find((item) => item.id === userId);
+    if (!call || !participant) return null;
+    participant.micMuted = state.micMuted;
+    participant.cameraEnabled = state.cameraEnabled;
+    participant.screenSharing = state.screenSharing;
+    return call;
+  }
   async addMessage(callId: string, message: GroupCallMessage) {
     const call = this.calls.get(callId);
     if (!call || call.status !== "ACTIVE" || !call.participants.some((item) => item.id === message.senderId)) return null;
@@ -121,6 +130,16 @@ describe("GroupCallService", () => {
     await service.join(first.callId, "b");
     await service.setHandRaised(first.callId, "b", true);
     expect((await repository.findById(first.callId))?.participants.find((p) => p.id === "b")?.handRaised).toBe(true);
+    await service.setMediaState(first.callId, "b", {
+      micMuted: true,
+      cameraEnabled: true,
+      screenSharing: true,
+    });
+    expect((await repository.findById(first.callId))?.participants.find((p) => p.id === "b")).toMatchObject({
+      micMuted: true,
+      cameraEnabled: true,
+      screenSharing: true,
+    });
 
     await expect(service.sendReaction(first.callId, "outsider", "👏")).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await service.sendReaction(first.callId, "b", "👏");

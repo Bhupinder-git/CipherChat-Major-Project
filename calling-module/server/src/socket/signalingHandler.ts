@@ -64,6 +64,15 @@ const mediaStateSchema = z.object({
   callId: uuidSchema,
   micMuted: z.boolean(),
   cameraEnabled: z.boolean(),
+  screenSharing: z.boolean().optional().default(false),
+});
+const callReactionSchema = z.object({
+  callId: uuidSchema,
+  reaction: z.enum(["👍", "❤️", "😂", "🎉", "👏"]),
+});
+const callMessageSchema = z.object({
+  callId: uuidSchema,
+  text: z.string().trim().min(1).max(1000),
 });
 const groupStartSchema = z.object({
   conversationId: z.string().regex(/^[a-f\d]{24}$/i),
@@ -131,6 +140,18 @@ export function attachCallSignaling(deps: {
     ]);
     for (const participantId of recipientIds) {
       (ioTarget.to(`user:${participantId}`) as any).emit(event, payload);
+    }
+  };
+  const emitToActiveCallParticipants = <E extends keyof ServerToClientEvents>(
+    call: CallRecord,
+    event: E,
+    payload: Parameters<ServerToClientEvents[E]>[0]
+  ) => {
+    const participants = call.participants?.length
+      ? call.participants
+      : [{ id: call.callerId }, { id: call.receiverId }];
+    for (const participant of participants) {
+      (ioTarget.to(`user:${participant.id}`) as any).emit(event, payload);
     }
   };
   const emitToAuthorizedGroupParticipants = async <E extends keyof ServerToClientEvents>(
@@ -626,17 +647,66 @@ export function attachCallSignaling(deps: {
     socket.on(SOCKET_EVENTS.CALL_MEDIA_STATE, async (rawPayload) => {
       try {
         const payload = mediaStateSchema.parse(rawPayload);
-        const active = await callService.getCallById(payload.callId);
-        if (!active || !(active.participants ?? []).some((participant) => participant.id === uid)) return;
-        const peers = (active.participants ?? []).filter((participant) => participant.id !== uid);
-        for (const peer of peers) (ioTarget.to(`user:${peer.id}`) as any).emit(SOCKET_EVENTS.CALL_MEDIA_STATE, {
+        const call = await callService.updateParticipantMediaState(payload.callId, uid, {
+          micMuted: payload.micMuted,
+          cameraEnabled: payload.cameraEnabled,
+          screenSharing: payload.screenSharing,
+        });
+        emitToActiveCallParticipants(call, SOCKET_EVENTS.CALL_MEDIA_STATE, {
           callId: payload.callId,
           userId: uid,
           micMuted: payload.micMuted,
           cameraEnabled: payload.cameraEnabled,
+          screenSharing: payload.screenSharing,
+          call,
         });
       } catch {
-        // Ignore malformed media telemetry frames
+        // Media state is best-effort telemetry; call control events report actionable errors.
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_HAND_RAISE, async (rawPayload, ack) => {
+      try {
+        const payload = handRaiseSchema.parse(rawPayload);
+        const call = await callService.setParticipantHandRaised(payload.callId, uid, payload.handRaised);
+        ack?.({ ok: true, call });
+        emitToActiveCallParticipants(call, SOCKET_EVENTS.CALL_HAND_STATE, {
+          callId: payload.callId,
+          userId: uid,
+          handRaised: payload.handRaised,
+          call,
+        });
+      } catch (err) {
+        handleErrorAck(ack, err);
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_REACTION, async (rawPayload, ack) => {
+      try {
+        const payload = callReactionSchema.parse(rawPayload);
+        const call = await callService.validateCallReaction(payload.callId, uid, payload.reaction);
+        ack?.({ ok: true });
+        emitToActiveCallParticipants(call, SOCKET_EVENTS.CALL_REACTION, {
+          callId: payload.callId,
+          userId: uid,
+          reaction: payload.reaction,
+        });
+      } catch (err) {
+        handleErrorAck(ack, err);
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_MESSAGE, async (rawPayload, ack) => {
+      try {
+        const payload = callMessageSchema.parse(rawPayload);
+        const result = await callService.sendCallMessage(payload.callId, user, payload.text);
+        ack?.({ ok: true, call: result.call });
+        emitToActiveCallParticipants(result.call, SOCKET_EVENTS.CALL_MESSAGE, {
+          callId: payload.callId,
+          message: result.message,
+        });
+      } catch (err) {
+        handleErrorAck(ack, err);
       }
     });
 
@@ -716,6 +786,20 @@ export function attachCallSignaling(deps: {
         await emitToAuthorizedGroupParticipants(call, SOCKET_EVENTS.GROUP_CALL_UPDATED, { call });
       } catch {
         // Ignore invalid hand-raise updates.
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.GROUP_CALL_MEDIA_STATE, async (rawPayload) => {
+      try {
+        const payload = mediaStateSchema.parse(rawPayload);
+        const call = await groupCallService.setMediaState(payload.callId, uid, {
+          micMuted: payload.micMuted,
+          cameraEnabled: payload.cameraEnabled,
+          screenSharing: payload.screenSharing,
+        });
+        await emitToAuthorizedGroupParticipants(call, SOCKET_EVENTS.GROUP_CALL_UPDATED, { call });
+      } catch {
+        // Media state is best-effort telemetry.
       }
     });
 

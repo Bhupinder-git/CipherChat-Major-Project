@@ -11,6 +11,7 @@ import {
 import { io, type Socket } from "socket.io-client";
 import type { ClientToServerEvents, ServerToClientEvents } from "@cipherchat-calling/shared";
 import { CallApiService } from "./callApiService";
+import { getScreenShareUnavailableReason, mapMediaError, mapScreenShareError } from "../utils/formatters";
 
 type GroupSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 export type GroupCallInvite = {
@@ -26,6 +27,16 @@ export interface GroupCallSnapshot {
   remoteStreams: Record<string, MediaStream>;
   micMuted: boolean;
   cameraEnabled: boolean;
+  screenShareStream: MediaStream | null;
+  screenSharing: boolean;
+  screenShareStarting: boolean;
+  screenShareUnavailableReason: string | null;
+  audioInputs: MediaDeviceInfo[];
+  videoInputs: MediaDeviceInfo[];
+  audioOutputs: MediaDeviceInfo[];
+  selectedAudioInputId: string;
+  selectedVideoInputId: string;
+  signalingConnected: boolean;
   latestReaction: { userId: string; reaction: GroupCallReaction; id: number } | null;
   error: string | null;
 }
@@ -37,6 +48,16 @@ const EMPTY: GroupCallSnapshot = {
   remoteStreams: {},
   micMuted: false,
   cameraEnabled: false,
+  screenShareStream: null,
+  screenSharing: false,
+  screenShareStarting: false,
+  screenShareUnavailableReason: null,
+  audioInputs: [],
+  videoInputs: [],
+  audioOutputs: [],
+  selectedAudioInputId: "",
+  selectedVideoInputId: "",
+  signalingConnected: false,
   latestReaction: null,
   error: null,
 };
@@ -55,6 +76,9 @@ export class GroupCallManager {
   private iceConfig: IceConfigResponse | null = null;
   private iceConfigExpiresAt = 0;
   private reactionId = 0;
+  private screenShareTrack: MediaStreamTrack | null = null;
+  private screenShareSenders: RTCRtpSender[] = [];
+  private cameraTrackBeforeShare: MediaStreamTrack | null = null;
 
   constructor(private readonly adapter: CallAuthAdapter) {
     this.apiService = new CallApiService(adapter);
@@ -87,8 +111,16 @@ export class GroupCallManager {
       auth: this.adapter.token ? { token: this.adapter.token } : undefined,
       reconnection: true,
     });
+    this.setSnapshot({
+      screenShareUnavailableReason: getScreenShareUnavailableReason(
+        typeof navigator === "undefined" ? null : navigator.mediaDevices
+      ),
+    });
+    void this.refreshDevices();
+    navigator.mediaDevices?.addEventListener?.("devicechange", this.handleDeviceChange);
     const ownsSocket = !this.adapter.externalSocket;
     this.listen("disconnect", () => {
+      this.setSnapshot({ signalingConnected: false });
       const call = this.snapshot.call;
       if (call) {
         this.joinedCallIds.delete(call.callId);
@@ -122,15 +154,20 @@ export class GroupCallManager {
     this.listen(SOCKET_EVENTS.GROUP_CALL_OFFER, (payload) => void this.handleOffer(payload));
     this.listen(SOCKET_EVENTS.GROUP_CALL_ANSWER, (payload) => void this.handleAnswer(payload));
     this.listen(SOCKET_EVENTS.GROUP_CALL_ICE_CANDIDATE, (payload) => void this.handleIce(payload));
-    this.listen("connect_error", (error) => this.setSnapshot({ error: error.message }));
+    this.listen("connect_error", () => this.setSnapshot({
+      signalingConnected: false,
+      error: "Could not connect to call signalling. Check your connection.",
+    }));
     this.listen("connect", () => {
-      this.setSnapshot({ error: null });
+      this.setSnapshot({ signalingConnected: true, error: null });
       for (const conversationId of this.requestedConversations) void this.findActive(conversationId);
     });
+    this.setSnapshot({ signalingConnected: Boolean(this.socket.connected) });
     this.ownsSocket = ownsSocket;
   }
 
   async start(conversationId: string, callType: CallType): Promise<boolean> {
+    this.setSnapshot({ error: null });
     const stream = await this.acquireMedia(callType);
     if (!stream) return false;
     await this.loadIceConfig();
@@ -142,7 +179,8 @@ export class GroupCallManager {
     }
     this.joinedCallIds.add(response.call.callId);
     this.requestedConversations.delete(response.call.conversationId);
-    this.setSnapshot({ call: response.call, invite: null, localStream: stream, error: null });
+    this.setSnapshot({ call: response.call, invite: null, localStream: stream });
+    this.sendMediaState(this.snapshot.micMuted, this.snapshot.cameraEnabled, false);
     return true;
   }
 
@@ -166,6 +204,7 @@ export class GroupCallManager {
 
   async join(callId: string, callType?: CallType): Promise<boolean> {
     const type = callType ?? this.snapshot.invite?.callType ?? this.snapshot.call?.callType ?? "VIDEO";
+    this.setSnapshot({ error: null });
     const stream = await this.acquireMedia(type);
     if (!stream) return false;
     await this.loadIceConfig();
@@ -177,7 +216,8 @@ export class GroupCallManager {
     }
     this.joinedCallIds.add(callId);
     this.requestedConversations.delete(response.call.conversationId);
-    this.setSnapshot({ call: response.call, invite: null, localStream: stream, error: null });
+    this.setSnapshot({ call: response.call, invite: null, localStream: stream });
+    this.sendMediaState(this.snapshot.micMuted, this.snapshot.cameraEnabled);
     for (const participant of response.call.participants) {
       if (participant.id !== this.adapter.user.id) void this.createOffer(callId, participant.id);
     }
@@ -225,12 +265,44 @@ export class GroupCallManager {
     const muted = !this.snapshot.micMuted;
     this.snapshot.localStream?.getAudioTracks().forEach((track) => (track.enabled = !muted));
     this.setSnapshot({ micMuted: muted });
+    this.sendMediaState(muted, this.snapshot.screenSharing || this.snapshot.cameraEnabled);
   }
 
-  toggleCamera() {
+  async toggleCamera() {
     const enabled = !this.snapshot.cameraEnabled;
-    this.snapshot.localStream?.getVideoTracks().forEach((track) => (track.enabled = enabled));
+    const stream = this.snapshot.localStream;
+    if (!stream) return;
+    let tracks = stream.getVideoTracks();
+    if (enabled && tracks.length === 0) {
+      try {
+        const cameraStream = await navigator.mediaDevices.getUserMedia({
+          video: this.snapshot.selectedVideoInputId
+            ? { deviceId: { exact: this.snapshot.selectedVideoInputId } }
+            : { facingMode: "user" },
+          audio: false,
+        });
+        const track = cameraStream.getVideoTracks()[0];
+        if (!track) {
+          this.stopStream(cameraStream);
+          this.setSnapshot({ error: "No camera track is available." });
+          return;
+        }
+        stream.addTrack(track);
+        tracks = [track];
+        if (this.snapshot.screenSharing) {
+          this.cameraTrackBeforeShare = track;
+        } else {
+          const senders = this.getVideoSenders();
+          await Promise.all(senders.map((sender) => sender.replaceTrack(track)));
+        }
+      } catch (error) {
+        this.setSnapshot({ error: mapMediaError(error, "VIDEO") });
+        return;
+      }
+    }
+    tracks.forEach((track) => (track.enabled = enabled));
     this.setSnapshot({ cameraEnabled: enabled });
+    this.sendMediaState(this.snapshot.micMuted, this.snapshot.screenSharing || enabled);
   }
 
   private localParticipant() {
@@ -244,13 +316,217 @@ export class GroupCallManager {
         video: callType === "VIDEO",
       });
       this.setSnapshot({ cameraEnabled: stream.getVideoTracks().length > 0, micMuted: false, error: null });
+      void this.refreshDevices();
       return stream;
     } catch (error) {
-      this.setSnapshot({
-        error: error instanceof Error ? error.message : "Camera or microphone permission was denied",
-      });
+      if (callType === "VIDEO") {
+        try {
+          const audioOnly = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          this.setSnapshot({
+            cameraEnabled: false,
+            micMuted: false,
+            error: `${mapMediaError(error, "VIDEO")} Continuing with audio only.`,
+          });
+          void this.refreshDevices();
+          return audioOnly;
+        } catch (audioError) {
+          this.setSnapshot({ error: mapMediaError(audioError, "AUDIO") });
+          return null;
+        }
+      }
+      this.setSnapshot({ error: mapMediaError(error, "AUDIO") });
       return null;
     }
+  }
+
+  private handleDeviceChange = () => {
+    void this.refreshDevices();
+  };
+
+  async refreshDevices() {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      this.setSnapshot({
+        audioInputs: devices.filter((device) => device.kind === "audioinput"),
+        videoInputs: devices.filter((device) => device.kind === "videoinput"),
+        audioOutputs: devices.filter((device) => device.kind === "audiooutput"),
+      });
+    } catch {
+      this.setSnapshot({ error: "Could not read available audio and video devices." });
+    }
+  }
+
+  async switchMicrophone(deviceId: string) {
+    this.setSnapshot({ selectedAudioInputId: deviceId });
+    const stream = this.snapshot.localStream;
+    if (!stream) return;
+    try {
+      const next = await navigator.mediaDevices.getUserMedia({
+        audio: deviceId ? { deviceId: { exact: deviceId } } : true,
+        video: false,
+      });
+      const track = next.getAudioTracks()[0];
+      if (!track) {
+        this.stopStream(next);
+        this.setSnapshot({ error: "The selected microphone is unavailable." });
+        return;
+      }
+      track.enabled = !this.snapshot.micMuted;
+      const oldTracks = stream.getAudioTracks();
+      const senders = this.getAudioSenders();
+      await Promise.all(senders.map((sender) => sender.replaceTrack(track)));
+      oldTracks.forEach((oldTrack) => {
+        stream.removeTrack(oldTrack);
+        oldTrack.stop();
+      });
+      stream.addTrack(track);
+      this.setSnapshot({ error: null });
+      this.sendMediaState(this.snapshot.micMuted, this.snapshot.screenSharing || this.snapshot.cameraEnabled);
+    } catch (error) {
+      this.setSnapshot({ error: mapMediaError(error, "AUDIO") });
+    }
+  }
+
+  async switchCamera(deviceId: string) {
+    this.setSnapshot({ selectedVideoInputId: deviceId });
+    const stream = this.snapshot.localStream;
+    if (!stream) return;
+    try {
+      const next = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: deviceId ? { deviceId: { exact: deviceId } } : { facingMode: "user" },
+      });
+      const track = next.getVideoTracks()[0];
+      if (!track) {
+        this.stopStream(next);
+        this.setSnapshot({ error: "The selected camera is unavailable." });
+        return;
+      }
+      track.enabled = this.snapshot.cameraEnabled;
+      const oldTracks = stream.getVideoTracks();
+      if (this.snapshot.screenSharing) {
+        this.cameraTrackBeforeShare = track;
+      } else {
+        const senders = this.getVideoSenders();
+        await Promise.all(senders.map((sender) => sender.replaceTrack(track)));
+      }
+      oldTracks.forEach((oldTrack) => {
+        stream.removeTrack(oldTrack);
+        oldTrack.stop();
+      });
+      stream.addTrack(track);
+      this.setSnapshot({ error: null });
+    } catch (error) {
+      this.setSnapshot({ error: mapMediaError(error, "VIDEO") });
+    }
+  }
+
+  async toggleScreenShare() {
+    if (this.snapshot.screenSharing) {
+      await this.stopScreenShare();
+      return true;
+    }
+    return this.startScreenShare();
+  }
+
+  private async startScreenShare() {
+    const unavailable = getScreenShareUnavailableReason(navigator.mediaDevices);
+    if (unavailable) {
+      this.setSnapshot({ screenShareUnavailableReason: unavailable, error: unavailable });
+      return false;
+    }
+    const call = this.snapshot.call;
+    const stream = this.snapshot.localStream;
+    const senders = this.getVideoSenders();
+    if (!call || !stream || senders.length === 0) {
+      this.setSnapshot({ error: "Screen sharing is available after the call connects." });
+      return false;
+    }
+    this.setSnapshot({ screenShareStarting: true, error: null });
+    let displayStream: MediaStream | null = null;
+    try {
+      displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      const track = displayStream.getVideoTracks()[0];
+      if (!track) {
+        this.stopStream(displayStream);
+        this.setSnapshot({ screenShareStarting: false, error: "The selected screen did not provide video." });
+        return false;
+      }
+      await Promise.all(senders.map((sender) => sender.replaceTrack(track)));
+      this.screenShareTrack = track;
+      this.screenShareSenders = senders;
+      this.cameraTrackBeforeShare = stream.getVideoTracks()[0] ?? null;
+      track.addEventListener("ended", this.handleScreenShareEnded, { once: true });
+      this.setSnapshot({
+        screenShareStream: displayStream,
+        screenSharing: true,
+        screenShareStarting: false,
+        error: null,
+      });
+      this.sendMediaState(this.snapshot.micMuted, true, true);
+      return true;
+    } catch (error) {
+      if (displayStream) this.stopStream(displayStream);
+      this.setSnapshot({ screenShareStarting: false, error: mapScreenShareError(error) });
+      return false;
+    }
+  }
+
+  private async stopScreenShare() {
+    const displayStream = this.snapshot.screenShareStream;
+    const cameraTrack = this.cameraTrackBeforeShare;
+    const wasSharing = this.snapshot.screenSharing;
+    try {
+      if (wasSharing) {
+        await Promise.all(this.screenShareSenders.map((sender) =>
+          sender.replaceTrack(cameraTrack?.readyState === "live" ? cameraTrack : null)
+        ));
+      }
+    } catch {
+      this.setSnapshot({ error: "Screen sharing stopped, but the camera could not be restored." });
+    } finally {
+      if (displayStream) this.stopStream(displayStream);
+      else this.screenShareTrack?.stop();
+      this.screenShareTrack = null;
+      this.screenShareSenders = [];
+      this.cameraTrackBeforeShare = null;
+      this.setSnapshot({ screenShareStream: null, screenSharing: false, screenShareStarting: false });
+      this.sendMediaState(this.snapshot.micMuted, this.snapshot.cameraEnabled);
+    }
+  }
+
+  private handleScreenShareEnded = () => {
+    void this.stopScreenShare();
+  };
+
+  private getAudioSenders() {
+    return Array.from(this.peerConnections.values())
+      .flatMap((pc) => pc.getSenders())
+      .filter((sender) => sender.track?.kind === "audio");
+  }
+
+  private getVideoSenders() {
+    return Array.from(this.peerConnections.values())
+      .map((pc) =>
+        pc.getSenders().find((sender) => sender.track?.kind === "video") ??
+        pc.getTransceivers().find((transceiver) => transceiver.receiver.track.kind === "video")?.sender
+      )
+      .filter((sender): sender is RTCRtpSender => Boolean(sender));
+  }
+
+  private sendMediaState(
+    micMuted: boolean,
+    cameraEnabled: boolean,
+    screenSharing = this.snapshot.screenSharing
+  ) {
+    const callId = this.snapshot.call?.callId;
+    if (callId) this.socket?.emit(SOCKET_EVENTS.GROUP_CALL_MEDIA_STATE, {
+      callId,
+      micMuted,
+      cameraEnabled,
+      screenSharing,
+    });
   }
 
   private async loadIceConfig() {
@@ -304,6 +580,9 @@ export class GroupCallManager {
     });
     this.peerConnections.set(userId, pc);
     this.snapshot.localStream?.getTracks().forEach((track) => pc.addTrack(track, this.snapshot.localStream!));
+    if (!this.snapshot.localStream?.getVideoTracks().length) {
+      pc.addTransceiver("video", { direction: "sendrecv" });
+    }
     pc.ontrack = (event) => {
       const stream = event.streams[0] ?? new MediaStream([event.track]);
       this.setSnapshot({ remoteStreams: { ...this.snapshot.remoteStreams, [userId]: stream } });
@@ -400,12 +679,28 @@ export class GroupCallManager {
     this.peerConnections.clear();
     this.pendingIceCandidates.clear();
     this.requestedConversations.clear();
+    if (this.snapshot.screenShareStream) this.stopStream(this.snapshot.screenShareStream);
     if (this.snapshot.localStream) this.stopStream(this.snapshot.localStream);
-    this.setSnapshot({ ...EMPTY });
+    this.screenShareTrack = null;
+    this.screenShareSenders = [];
+    this.cameraTrackBeforeShare = null;
+    this.setSnapshot({
+      ...EMPTY,
+      audioInputs: this.snapshot.audioInputs,
+      videoInputs: this.snapshot.videoInputs,
+      audioOutputs: this.snapshot.audioOutputs,
+      selectedAudioInputId: this.snapshot.selectedAudioInputId,
+      selectedVideoInputId: this.snapshot.selectedVideoInputId,
+      signalingConnected: Boolean(this.socket?.connected),
+      screenShareUnavailableReason: getScreenShareUnavailableReason(
+        typeof navigator === "undefined" ? null : navigator.mediaDevices
+      ),
+    });
   }
 
   destroy() {
     this.reset();
+    navigator.mediaDevices?.removeEventListener?.("devicechange", this.handleDeviceChange);
     if (this.socket && this.ownsSocket) {
       this.socket.removeAllListeners();
       this.socket.disconnect();

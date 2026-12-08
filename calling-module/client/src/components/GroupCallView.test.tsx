@@ -28,6 +28,16 @@ describe("GroupCallView", () => {
       remoteStreams: {},
       micMuted: false,
       cameraEnabled: true,
+      screenShareStream: null,
+      screenSharing: false,
+      screenShareStarting: false,
+      screenShareUnavailableReason: null,
+      audioInputs: [],
+      videoInputs: [],
+      audioOutputs: [],
+      selectedAudioInputId: "",
+      selectedVideoInputId: "",
+      signalingConnected: true,
       latestReaction: null,
       error: null,
     };
@@ -36,20 +46,25 @@ describe("GroupCallView", () => {
       leave: vi.fn(),
       toggleMute: vi.fn(),
       toggleCamera: vi.fn(),
+      toggleScreenShare: vi.fn(),
       toggleHandRaise: vi.fn(),
       sendReaction: vi.fn(),
+      switchMicrophone: vi.fn(),
+      switchCamera: vi.fn(),
     } as unknown as GroupCallManager;
     const markup = renderToStaticMarkup(
       <GroupCallView snapshot={snapshot} currentUserId="user-1" manager={manager} />
     );
 
-    expect(markup).toContain("grid-cols-1");
-    expect(markup).toContain("sm:grid-cols-2");
-    expect(markup).toContain("lg:flex-row");
-    expect(markup).toContain("In-call chat");
-    expect(markup).toContain("Visible only to current call participants.");
-    expect(markup).toContain("hello");
+    expect(markup).toContain("call-meeting-grid");
+    expect(markup).toContain("call-meeting-grid--count-4");
+    expect(markup).toContain('aria-label="Meeting layout"');
+    expect(markup).toContain('aria-label="In-call chat"');
+    expect(markup).not.toContain("Visible only to current call participants.");
+    expect(markup).not.toContain("hello");
     expect(markup).toContain("user-4");
     expect(markup).toContain("user-3 raised hand");
+    expect(markup).toContain('aria-label="Share screen"');
+    expect(markup).toContain('aria-label="Raise hand"');
   });
 });

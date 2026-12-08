@@ -1,30 +1,32 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  Bluetooth,
   Check,
   FileText,
+  Hand,
+  Info,
   LoaderCircle,
   Maximize2,
+  MessageSquare,
   Mic,
   MicOff,
   Minimize2,
-  Pin,
-  Search,
-  ScreenShare,
-  ScreenShareOff,
-  Move,
+  MoreHorizontal,
+  MonitorUp,
   Pause,
   PhoneOff,
   Play,
-  SlidersHorizontal,
-  UserPlus,
+  Search,
+  Settings2,
+  Users,
   Video,
   VideoOff,
   Wifi,
+  X,
 } from "lucide-react";
 import type {
   CallParticipantProfile,
+  CallReaction,
   CallRecord,
   CallStatus,
   ConnectionQuality,
@@ -32,37 +34,16 @@ import type {
 import type { MediaDeviceLists } from "../types/calling";
 import { formatCallDuration } from "../utils/formatters";
 import { AvatarBadge } from "./AvatarBadge";
+import { MeetingParticipantGrid, type MeetingLayout, type MeetingParticipantTile } from "./MeetingParticipantGrid";
 
-function RemoteAudioPlayer({ stream, muted }: { stream: MediaStream; muted: boolean }) {
-  const ref = useRef<HTMLAudioElement>(null);
-  useEffect(() => {
-    if (ref.current) ref.current.srcObject = new MediaStream(stream.getAudioTracks());
-  }, [stream]);
-  return <audio ref={ref} autoPlay playsInline muted={muted} />;
-}
-
-function RemoteVideoTile({ stream, name }: { stream: MediaStream | null; name: string }) {
-  const ref = useRef<HTMLVideoElement>(null);
-  const hasVideo = Boolean(stream?.getVideoTracks().some((track) => track.readyState === "live"));
-  useEffect(() => {
-    if (ref.current) {
-      ref.current.srcObject = stream ? new MediaStream(stream.getVideoTracks()) : null;
-    }
-  }, [stream]);
-  return (
-    <div className="call-remote-participant-tile">
-      {hasVideo ? (
-        <video ref={ref} autoPlay playsInline muted className="call-video--remote" />
-      ) : (
-        <AvatarBadge name={name} avatarUrl={null} size="sm" />
-      )}
-      <span>{name}</span>
-    </div>
-  );
-}
-
+const REACTIONS: CallReaction[] = ["👍", "❤️", "😂", "🎉", "👏"];
 const noSearchContacts = async () => [] as CallParticipantProfile[];
 const noInviteParticipant = async () => false;
+const noSendMessage = async () => false;
+const noSendReaction = async () => false;
+const noToggleHand = async () => false;
+
+type MeetingPanel = "participants" | "chat" | "details" | null;
 
 export function ActiveCallView({
   call,
@@ -82,6 +63,7 @@ export function ActiveCallView({
   remoteCameraEnabled,
   durationSeconds,
   connectionQuality,
+  latestReaction,
   mediaError,
   callError,
   devices,
@@ -95,6 +77,9 @@ export function ActiveCallView({
   searchContacts = noSearchContacts,
   onSwitchMicrophone,
   onSwitchCamera,
+  onToggleHandRaise = noToggleHand,
+  onSendReaction = noSendReaction,
+  onSendMessage = noSendMessage,
   onEndCall,
 }: {
   call: CallRecord;
@@ -114,6 +99,7 @@ export function ActiveCallView({
   remoteCameraEnabled: boolean;
   durationSeconds: number;
   connectionQuality: ConnectionQuality;
+  latestReaction: { userId: string; reaction: CallReaction; id: number } | null;
   mediaError: string | null;
   callError: string | null;
   devices: MediaDeviceLists;
@@ -127,18 +113,23 @@ export function ActiveCallView({
   searchContacts?: (query: string) => Promise<CallParticipantProfile[]>;
   onSwitchMicrophone: (id: string) => void;
   onSwitchCamera: (id: string) => void;
+  onToggleHandRaise?: () => Promise<boolean>;
+  onSendReaction?: (reaction: CallReaction) => Promise<boolean>;
+  onSendMessage?: (text: string) => Promise<boolean>;
   onEndCall: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const remoteVideoRef = useRef<HTMLVideoElement>(null);
-  const localVideoRef = useRef<HTMLVideoElement>(null);
-  const remoteAudioRef = useRef<HTMLAudioElement>(null);
-
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const messageListRef = useRef<HTMLDivElement>(null);
+  const [panel, setPanel] = useState<MeetingPanel>(null);
   const [showDevices, setShowDevices] = useState(false);
-  const [showNotes, setShowNotes] = useState(false);
-  const [notes, setNotes] = useState("");
+  const [showMore, setShowMore] = useState(false);
+  const [showReactions, setShowReactions] = useState(false);
   const [showAddPerson, setShowAddPerson] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [layout, setLayout] = useState<MeetingLayout>("auto");
+  const [spotlightId, setSpotlightId] = useState(remoteParticipant.id);
+  const [message, setMessage] = useState("");
+  const [sendingMessage, setSendingMessage] = useState(false);
   const [contactQuery, setContactQuery] = useState("");
   const [contacts, setContacts] = useState<CallParticipantProfile[]>([]);
   const [contactsLoading, setContactsLoading] = useState(false);
@@ -146,47 +137,68 @@ export function ActiveCallView({
   const [invitingUserId, setInvitingUserId] = useState<string | null>(null);
   const [selectedAudioOutputId, setSelectedAudioOutputId] = useState("");
   const [audioOutputError, setAudioOutputError] = useState<string | null>(null);
+  const [fullscreenError, setFullscreenError] = useState<string | null>(null);
   const [holdPending, setHoldPending] = useState(false);
-  const [pipCorner, setPipCorner] = useState<"bottom-right" | "bottom-left" | "top-right">("bottom-right");
-  const [pinnedParticipant, setPinnedParticipant] = useState<"remote" | "local">("remote");
+  const [notes, setNotes] = useState("");
 
-  const isVideoCall = call.callType === "VIDEO";
-  const callParticipants = call.participants?.length
-    ? call.participants.filter((participant) => participant.id !== currentUserId)
-    : [remoteParticipant];
-  const callSize = call.participants?.length ?? 2;
-  const inviteCount = call.pendingParticipants?.length ?? 0;
-  const canInvite = !call.heldBy && callSize + inviteCount < 4;
-  const hasAdditionalRemoteVideo = callParticipants.some((participant) =>
-    participant.id !== remoteParticipant.id &&
-    remoteStreams[participant.id]?.getVideoTracks().some((track) => track.readyState === "live")
-  );
-  const hasVideoStage = isVideoCall || cameraEnabled || remoteCameraEnabled || screenSharing || hasAdditionalRemoteVideo;
+  const participants = useMemo(() => {
+    const fromCall = call.participants?.length
+      ? call.participants
+      : [{ id: currentUserId, displayName: "You" }, remoteParticipant];
+    if (fromCall.some((participant) => participant.id === currentUserId)) return fromCall;
+    return [{ id: currentUserId, displayName: "You" }, ...fromCall];
+  }, [call.participants, currentUserId, remoteParticipant]);
+  const participantCount = participants.length;
+  const pendingCount = call.pendingParticipants?.length ?? 0;
+  const canInvite = !call.heldBy && participantCount + pendingCount < 4;
   const isHeldByCurrentUser = call.heldBy === currentUserId;
-  const isHeldByOther = Boolean(call.heldBy && !isHeldByCurrentUser);
-  const hasRemoteVideoTrack = Boolean(remoteStream && remoteStream.getVideoTracks().length > 0 && remoteCameraEnabled);
-  const localPreviewStream = screenSharing ? screenShareStream : localStream;
-  const hasLocalPreview = Boolean(localPreviewStream && (screenSharing || cameraEnabled));
-  const visibleMediaError = mediaError ?? audioOutputError ?? (!screenSharing ? screenShareUnavailableReason : null);
+  const heldByName = participants.find((participant) => participant.id === call.heldBy)?.displayName ?? "Another participant";
+  const statusLabel =
+    status === "CONNECTING"
+      ? "Connecting"
+      : status === "RECONNECTING"
+      ? "Reconnecting"
+      : call.heldBy
+      ? "On hold"
+      : formatCallDuration(durationSeconds);
+  const callMessages = call.messages ?? [];
+  const localHandRaised = call.raisedHands?.includes(currentUserId) ?? false;
+  const hasSpeakerSelection = Boolean(
+    typeof HTMLMediaElement !== "undefined" &&
+    "setSinkId" in HTMLMediaElement.prototype
+  );
+  const visibleError = callError ?? mediaError ?? audioOutputError ?? fullscreenError;
+
+  const tiles: MeetingParticipantTile[] = participants.map((participant) => {
+    const isLocal = participant.id === currentUserId;
+    const state = call.participantMediaStates?.find((item) => item.id === participant.id);
+    const primaryRemote = participant.id === remoteParticipant.id;
+    return {
+      id: participant.id,
+      name: participant.displayName,
+      avatarUrl: participant.avatarUrl,
+      stream: isLocal
+        ? screenSharing ? screenShareStream : localStream
+        : remoteStreams[participant.id] ?? (primaryRemote ? remoteStream : null),
+      videoEnabled: isLocal
+        ? screenSharing || cameraEnabled
+        : state?.cameraEnabled ?? (primaryRemote ? remoteCameraEnabled : call.callType === "VIDEO"),
+      micMuted: isLocal ? micMuted : state?.micMuted ?? (primaryRemote && remoteMicMuted),
+      handRaised: call.raisedHands?.includes(participant.id) ?? false,
+      local: isLocal,
+      screenSharing: isLocal ? screenSharing : Boolean(state?.screenSharing),
+    };
+  });
 
   useEffect(() => {
-    if (remoteAudioRef.current) {
-      remoteAudioRef.current.srcObject = remoteStream
-        ? new MediaStream(remoteStream.getAudioTracks())
-        : null;
-    }
-    if (remoteVideoRef.current) {
-      remoteVideoRef.current.srcObject = remoteStream
-        ? new MediaStream(remoteStream.getVideoTracks())
-        : null;
-    }
-  }, [remoteStream, remoteCameraEnabled, hasVideoStage, pinnedParticipant]);
+    const onFullscreenChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
+  }, []);
 
   useEffect(() => {
-    if (localVideoRef.current) {
-      localVideoRef.current.srcObject = localPreviewStream;
-    }
-  }, [localPreviewStream, cameraEnabled, screenSharing, pinnedParticipant]);
+    if (messageListRef.current) messageListRef.current.scrollTop = messageListRef.current.scrollHeight;
+  }, [callMessages.length]);
 
   useEffect(() => {
     if (!showAddPerson) return;
@@ -199,15 +211,13 @@ export function ActiveCallView({
           if (!active) return;
           const currentIds = new Set([
             currentUserId,
-            ...(call.participants ?? []).map((participant) => participant.id),
+            ...participants.map((participant) => participant.id),
             ...(call.pendingParticipants ?? []).map((participant) => participant.id),
           ]);
           setContacts(people.filter((person) => !currentIds.has(person.id)));
         })
         .catch((error: unknown) => {
-          if (active) {
-            setContactsError(error instanceof Error ? error.message : "Could not load contacts.");
-          }
+          if (active) setContactsError(error instanceof Error ? error.message : "Could not load contacts.");
         })
         .finally(() => {
           if (active) setContactsLoading(false);
@@ -217,32 +227,90 @@ export function ActiveCallView({
       active = false;
       clearTimeout(timer);
     };
-  }, [call.participants, call.pendingParticipants, contactQuery, currentUserId, searchContacts, showAddPerson]);
+  }, [call.pendingParticipants, contactQuery, currentUserId, participants, searchContacts, showAddPerson]);
 
   useEffect(() => {
-    const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+    if (!selectedAudioOutputId || !containerRef.current) return;
+    const audioElements = Array.from(containerRef.current.querySelectorAll<HTMLAudioElement>("audio[data-call-remote-audio]"));
+    const setSinkId = async () => {
+      if (!hasSpeakerSelection) return;
+      try {
+        await Promise.all(audioElements.map((audio) => {
+          if ("setSinkId" in audio && typeof audio.setSinkId === "function") {
+            return audio.setSinkId(selectedAudioOutputId);
+          }
+          return Promise.resolve();
+        }));
+      } catch (error) {
+        setAudioOutputError(error instanceof Error ? error.message : "Could not select this speaker.");
+      }
     };
-    document.addEventListener("fullscreenchange", onFsChange);
-    return () => document.removeEventListener("fullscreenchange", onFsChange);
-  }, []);
+    void setSinkId();
+  }, [hasSpeakerSelection, remoteStreams, selectedAudioOutputId]);
+
+  const togglePanel = (next: Exclude<MeetingPanel, null>) => {
+    setShowDevices(false);
+    setShowMore(false);
+    setShowReactions(false);
+    setShowAddPerson(false);
+    setPanel((current) => current === next ? null : next);
+  };
 
   const toggleFullscreen = async () => {
     try {
+      if (!document.fullscreenElement && !containerRef.current?.requestFullscreen) {
+        setFullscreenError("Fullscreen is not supported by this browser.");
+        return;
+      }
       if (!document.fullscreenElement && containerRef.current?.requestFullscreen) {
         await containerRef.current.requestFullscreen();
       } else if (document.fullscreenElement && document.exitFullscreen) {
         await document.exitFullscreen();
       }
+      setFullscreenError(null);
     } catch {
-      // Ignore fullscreen denial
+      setFullscreenError("Could not change fullscreen mode. Check your browser permissions.");
     }
   };
 
-  const cyclePipCorner = () => {
-    setPipCorner((c) =>
-      c === "bottom-right" ? "bottom-left" : c === "bottom-left" ? "top-right" : "bottom-right"
-    );
+  const submitMessage = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!message.trim() || sendingMessage) return;
+    setSendingMessage(true);
+    try {
+      if (await onSendMessage(message)) setMessage("");
+    } finally {
+      setSendingMessage(false);
+    }
+  };
+
+  const invitePerson = async (person: CallParticipantProfile) => {
+    setInvitingUserId(person.id);
+    try {
+      if (await onInviteParticipant(person.id)) {
+        setContacts((current) => current.filter((contact) => contact.id !== person.id));
+      }
+    } finally {
+      setInvitingUserId(null);
+    }
+  };
+
+  const changeAudioOutput = async (deviceId: string) => {
+    if (!hasSpeakerSelection) {
+      setAudioOutputError("Speaker selection is not supported by this browser. The system default will be used.");
+      return;
+    }
+    const audioElements = Array.from(containerRef.current?.querySelectorAll<HTMLAudioElement>("audio[data-call-remote-audio]") ?? []);
+    try {
+      await Promise.all(audioElements.map((audio) => {
+        if ("setSinkId" in audio && typeof audio.setSinkId === "function") return audio.setSinkId(deviceId);
+        return Promise.resolve();
+      }));
+      setSelectedAudioOutputId(deviceId);
+      setAudioOutputError(null);
+    } catch (error) {
+      setAudioOutputError(error instanceof Error ? error.message : "Could not select this speaker.");
+    }
   };
 
   const toggleHold = async () => {
@@ -255,598 +323,288 @@ export function ActiveCallView({
     }
   };
 
-  const changeAudioOutput = async (deviceId: string) => {
-    const audio = remoteAudioRef.current;
-    if (!audio || !("setSinkId" in audio) || typeof audio.setSinkId !== "function") {
-      setAudioOutputError("Selecting a speaker is not supported by this browser.");
-      return;
-    }
-    try {
-      await audio.setSinkId(deviceId);
-      setSelectedAudioOutputId(deviceId);
-      setAudioOutputError(null);
-    } catch (error) {
-      setAudioOutputError(error instanceof Error ? error.message : "Unable to change audio output.");
-    }
-  };
-
-  const toggleDevices = () => {
-    setShowNotes(false);
-    setShowAddPerson(false);
-    setShowDevices((visible) => !visible);
-  };
-
-  const toggleNotes = () => {
-    setShowDevices(false);
-    setShowAddPerson(false);
-    setShowNotes((visible) => !visible);
-  };
-
-  const toggleAddPerson = () => {
-    setShowDevices(false);
-    setShowNotes(false);
-    setShowAddPerson((visible) => !visible);
-  };
-
-  const invitePerson = async (person: CallParticipantProfile) => {
-    setInvitingUserId(person.id);
-    try {
-      const invited = await onInviteParticipant(person.id);
-      if (invited) {
-        setContacts((current) => current.filter((contact) => contact.id !== person.id));
-      }
-    } finally {
-      setInvitingUserId(null);
-    }
-  };
-
-  const statusLabel =
-    status === "CONNECTING"
-      ? "Connecting…"
-      : status === "RECONNECTING"
-      ? "Reconnecting…"
-      : call.heldBy
-      ? "On hold"
-      : formatCallDuration(durationSeconds);
-
   return (
     <div
       ref={containerRef}
       role="dialog"
       aria-modal="true"
-      aria-label={`Active ${isVideoCall ? "video" : "audio"} call with ${remoteParticipant.displayName}`}
-      className={`call-overlay fixed inset-0 z-50 flex flex-col justify-between p-3 sm:p-6 overflow-hidden ${hasVideoStage ? "" : "call-overlay--audio"}`}
+      aria-label={`Active ${call.callType.toLowerCase()} call with ${remoteParticipant.displayName}`}
+      className="call-overlay call-meeting-overlay fixed inset-0 z-50 flex flex-col overflow-hidden"
     >
-      {/* Hidden audio output element guarantees remote audio playback even in audio-only or remote-cam-off modes */}
-      <audio ref={remoteAudioRef} autoPlay playsInline muted={Boolean(call.heldBy)} />
-      {Object.entries(remoteStreams)
-        .filter(([, stream]) => stream !== remoteStream)
-        .map(([userId, stream]) => (
-          <RemoteAudioPlayer key={userId} stream={stream} muted={Boolean(call.heldBy)} />
-        ))}
-
-      {/* Top Status Bar */}
-      {hasVideoStage && <header className="call-panel glass-panel rounded-2xl px-4 py-3 flex items-center justify-between gap-3 z-20 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
-          <AvatarBadge name={remoteParticipant.displayName} avatarUrl={remoteParticipant.avatarUrl} size="sm" />
+      <header className="call-meeting-header call-panel glass-panel">
+        <div className="call-meeting-heading">
+          <div className="call-meeting-mark" aria-hidden="true">C</div>
           <div className="min-w-0">
-            <h2 className="text-base font-semibold call-text-primary truncate">{remoteParticipant.displayName}</h2>
-            <div className="flex items-center gap-2 text-xs call-text-secondary">
-              <span className="tabular-nums font-mono">{statusLabel}</span>
-              {remoteMicMuted && (
-                <span className="call-pill-danger inline-flex items-center gap-1 px-2 py-0.5 rounded-full">
-                  <MicOff className="w-3 h-3" aria-hidden="true" /> Muted
-                </span>
-              )}
-            </div>
+            <h1 className="call-meeting-title">{remoteParticipant.displayName}{participantCount > 2 ? "’s call" : ""}</h1>
+            <p className="call-meeting-subtitle">
+              <span className={`call-meeting-status-dot ${status === "RECONNECTING" ? "call-meeting-status-dot--warning" : ""}`} />
+              {statusLabel}
+              <span aria-hidden="true">·</span>
+              <span>{participantCount} participants</span>
+            </p>
           </div>
         </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <span
-            aria-label={`Connection quality: ${connectionQuality}`}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full glass-pill text-xs font-medium capitalize call-quality--${connectionQuality}`}
-          >
-            <Wifi className="w-3.5 h-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">{status === "RECONNECTING" ? "Reconnecting" : connectionQuality}</span>
+        <div className="call-meeting-header-actions">
+          <span className={`call-meeting-quality call-quality--${connectionQuality}`} aria-label={`Connection quality: ${connectionQuality}`}>
+            <Wifi size={15} aria-hidden="true" />
+            <span>{status === "RECONNECTING" ? "Reconnecting" : connectionQuality}</span>
           </span>
-
-          <button
-            type="button"
-            aria-label="Audio and video settings"
-            onClick={toggleDevices}
-            className="call-control w-9 h-9 rounded-full inline-flex items-center justify-center"
-            title="Switch microphone or camera"
-          >
-            <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+          <label className="call-meeting-layout-picker">
+            <span className="sr-only">Meeting layout</span>
+            <select aria-label="Meeting layout" value={layout} onChange={(event) => setLayout(event.target.value as MeetingLayout)}>
+              <option value="auto">Auto</option>
+              <option value="tiled">Tiled</option>
+              <option value="spotlight">Spotlight</option>
+              <option value="sidebar">Sidebar</option>
+            </select>
+          </label>
+          <button type="button" className="call-meeting-icon-button" aria-label="Meeting details" title="Meeting details" onClick={() => togglePanel("details")}>
+            <Info size={18} aria-hidden="true" />
           </button>
-
-          {hasVideoStage && (
-            <button
-              type="button"
-              aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-              onClick={() => void toggleFullscreen()}
-              className="call-control w-9 h-9 rounded-full inline-flex items-center justify-center"
-              title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-            >
-              {isFullscreen ? <Minimize2 className="w-4 h-4" aria-hidden="true" /> : <Maximize2 className="w-4 h-4" aria-hidden="true" />}
-            </button>
-          )}
+          <button type="button" className="call-meeting-icon-button" aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"} title={isFullscreen ? "Exit fullscreen" : "Fullscreen"} onClick={() => void toggleFullscreen()}>
+            {isFullscreen ? <Minimize2 size={18} aria-hidden="true" /> : <Maximize2 size={18} aria-hidden="true" />}
+          </button>
         </div>
-      </header>}
+      </header>
 
-      {/* Main Media Stage */}
-      <div className={`${hasVideoStage ? "call-stage" : "call-audio-stage"} relative flex-1 min-h-0 my-3 rounded-3xl overflow-hidden glass-panel flex items-center justify-center`}>
-        {hasVideoStage ? (
-          <>
-            {callParticipants.length > 1 && (
-              <div className="call-remote-participant-strip" aria-label="Other people in the call">
-                {callParticipants
-                  .filter((participant) => participant.id !== remoteParticipant.id)
-                  .map((participant) => (
-                    <RemoteVideoTile
-                      key={participant.id}
-                      stream={remoteStreams[participant.id] ?? null}
-                      name={participant.displayName}
-                    />
-                  ))}
+      <main className={`call-meeting-body ${panel ? "call-meeting-body--panel-open" : ""}`}>
+        <section className="call-meeting-stage" aria-label="Call meeting area">
+          <MeetingParticipantGrid
+            participants={tiles}
+            layout={layout}
+            spotlightId={spotlightId}
+            onSpotlight={setSpotlightId}
+          />
+          {latestReaction && (
+            <div key={latestReaction.id} aria-live="polite" className="call-meeting-reaction">
+              <span aria-hidden="true">{latestReaction.reaction}</span>
+              <span className="sr-only">{participants.find((participant) => participant.id === latestReaction.userId)?.displayName ?? "A participant"} reacted</span>
+            </div>
+          )}
+
+          {showDevices && (
+            <section className="call-meeting-popover call-panel glass-panel" aria-label="Audio and video settings">
+              <div className="call-meeting-popover-heading">
+                <h2>Devices</h2>
+                <button type="button" className="call-meeting-icon-button" aria-label="Close device settings" onClick={() => setShowDevices(false)}><X size={16} /></button>
               </div>
-            )}
-            {pinnedParticipant === "remote" ? (
-              <>
-                <video
-                  ref={remoteVideoRef}
-                  autoPlay
-                  playsInline
-                  muted
-                  className={`call-video--remote w-full h-full ${hasRemoteVideoTrack ? "block" : "hidden"}`}
-                />
-                {!hasRemoteVideoTrack && (
-                  <div className="flex flex-col items-center justify-center gap-4 text-center p-6">
-                    <AvatarBadge
-                      name={remoteParticipant.displayName}
-                      avatarUrl={remoteParticipant.avatarUrl}
-                      size={callParticipants.length > 1 ? "lg" : "xl"}
-                      pulse={status === "CONNECTING" || status === "RECONNECTING"}
-                    />
-                    <p className="text-sm call-text-secondary">
-                      {remoteCameraEnabled ? "Waiting for remote video…" : `${remoteParticipant.displayName} turned off their camera`}
-                    </p>
-                  </div>
-                )}
-                <div
-                  className={`call-video-tile absolute z-20 w-32 sm:w-44 aspect-video rounded-2xl overflow-hidden ${
-                    pipCorner === "bottom-right"
-                      ? "bottom-3 right-3"
-                      : pipCorner === "bottom-left"
-                      ? "bottom-3 left-3"
-                      : "top-3 right-3"
-                  }`}
-                >
-                  {hasLocalPreview ? (
-                    <video
-                      ref={localVideoRef}
-                      autoPlay
-                      muted
-                      playsInline
-                      className={`w-full h-full ${screenSharing ? "call-video--screen-main" : "object-cover scale-x-[-1]"}`}
-                    />
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center call-text-muted text-xs gap-1">
-                      <VideoOff className="w-4 h-4" aria-hidden="true" />
-                      <span>Camera off</span>
-                    </div>
-                  )}
-                  {screenSharing && <span className="call-video-label">Sharing screen</span>}
-                  <button
-                    type="button"
-                    aria-label="Move local video corner"
-                    onClick={cyclePipCorner}
-                    className="call-control call-tile-control rounded-full inline-flex items-center justify-center"
-                    title="Move self-view"
-                  >
-                    <Move className="w-3 h-3" aria-hidden="true" />
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                {hasLocalPreview ? (
-                  <video
-                    ref={localVideoRef}
-                    autoPlay
-                    muted
-                    playsInline
-                    className={`call-video--local-main w-full h-full ${screenSharing ? "call-video--screen-main" : "scale-x-[-1]"}`}
-                  />
-                ) : (
-                  <div className="flex flex-col items-center justify-center gap-3 text-center p-6">
-                    <AvatarBadge name="You" avatarUrl={null} size="xl" />
-                    <p className="text-sm call-text-secondary">Your camera is off</p>
-                  </div>
-                )}
-                {screenSharing && <span className="call-video-label call-video-label--main">Sharing screen</span>}
-                <div
-                  className={`call-video-tile absolute z-20 w-32 sm:w-44 aspect-video rounded-2xl overflow-hidden ${
-                    pipCorner === "bottom-right"
-                      ? "bottom-3 right-3"
-                      : pipCorner === "bottom-left"
-                      ? "bottom-3 left-3"
-                      : "top-3 right-3"
-                  }`}
-                >
-                  {hasRemoteVideoTrack ? (
-                    <video
-                      ref={remoteVideoRef}
-                      autoPlay
-                      playsInline
-                      muted
-                      className="call-video--remote w-full h-full"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center call-text-muted text-xs gap-1">
-                      <AvatarBadge name={remoteParticipant.displayName} avatarUrl={remoteParticipant.avatarUrl} size="sm" />
-                      <span>{remoteParticipant.displayName}</span>
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    aria-label="Move remote video corner"
-                    onClick={cyclePipCorner}
-                    className="call-control call-tile-control rounded-full inline-flex items-center justify-center"
-                    title="Move remote video"
-                  >
-                    <Move className="w-3 h-3" aria-hidden="true" />
-                  </button>
-                </div>
-              </>
-            )}
-          </>
-        ) : null}
-
-        {/* Device Switcher Popover */}
-        {showDevices && (
-          <div className="call-panel absolute top-3 left-3 right-3 sm:left-auto sm:right-3 sm:w-72 z-30 glass-panel rounded-2xl p-4 flex flex-col gap-3">
-            <p className="text-xs font-semibold uppercase tracking-wide call-text-secondary">Devices</p>
-            <label className="flex flex-col gap-1 text-xs call-text-secondary">
-              <span>Microphone</span>
-              <select
-                aria-label="Select microphone"
-                value={selectedAudioInputId}
-                onChange={(e) => onSwitchMicrophone(e.target.value)}
-                className="call-select px-2.5 py-1.5 rounded-xl"
-              >
-                {devices.audioInputs.map((d, idx) => (
-                  <option key={d.deviceId || idx} value={d.deviceId}>
-                    {d.label || `Microphone ${idx + 1}`}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {hasVideoStage && devices.videoInputs.length > 0 && (
-              <label className="flex flex-col gap-1 text-xs call-text-secondary">
-                <span>Camera</span>
-                <select
-                  aria-label="Select camera"
-                  value={selectedVideoInputId}
-                  onChange={(e) => onSwitchCamera(e.target.value)}
-                  className="call-select px-2.5 py-1.5 rounded-xl"
-                >
-                  {devices.videoInputs.map((d, idx) => (
-                    <option key={d.deviceId || idx} value={d.deviceId}>
-                      {d.label || `Camera ${idx + 1}`}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-              {devices.audioOutputs.length > 0 && (
-                <label className="flex flex-col gap-1 text-xs call-text-secondary">
-                  <span>Audio output</span>
-                  <select
-                    aria-label="Select audio output"
-                    value={selectedAudioOutputId}
-                    onChange={(event) => void changeAudioOutput(event.target.value)}
-                    className="call-select px-2.5 py-1.5 rounded-xl"
-                  >
-                    <option value="">Default speaker</option>
-                    {devices.audioOutputs.map((device, index) => (
-                      <option key={device.deviceId || index} value={device.deviceId}>
-                        {device.label || `Speaker ${index + 1}`}
-                      </option>
-                    ))}
+              {devices.audioInputs.length > 0 ? (
+                <label className="call-meeting-field">
+                  <span>Microphone</span>
+                  <select aria-label="Select microphone" value={selectedAudioInputId} onChange={(event) => onSwitchMicrophone(event.target.value)}>
+                    {devices.audioInputs.map((device, index) => <option key={device.deviceId || index} value={device.deviceId}>{device.label || `Microphone ${index + 1}`}</option>)}
+                  </select>
+                </label>
+              ) : <p className="call-meeting-hint">No microphone is currently available. Check the browser permission and device connection.</p>}
+              {devices.videoInputs.length > 0 && (
+                <label className="call-meeting-field">
+                  <span>Camera</span>
+                  <select aria-label="Select camera" value={selectedVideoInputId} onChange={(event) => onSwitchCamera(event.target.value)}>
+                    {devices.videoInputs.map((device, index) => <option key={device.deviceId || index} value={device.deviceId}>{device.label || `Camera ${index + 1}`}</option>)}
                   </select>
                 </label>
               )}
-          </div>
-        )}
+              {devices.audioOutputs.length > 0 && hasSpeakerSelection ? (
+                <label className="call-meeting-field">
+                  <span>Speaker</span>
+                  <select aria-label="Select audio output" value={selectedAudioOutputId} onChange={(event) => void changeAudioOutput(event.target.value)}>
+                    <option value="">System default</option>
+                    {devices.audioOutputs.map((device, index) => <option key={device.deviceId || index} value={device.deviceId}>{device.label || `Speaker ${index + 1}`}</option>)}
+                  </select>
+                </label>
+              ) : (
+                <p className="call-meeting-hint">Speaker selection is not supported here; audio uses the system default.</p>
+              )}
+              <p className="call-meeting-hint">Allow microphone and camera access in your browser to see available devices and previews.</p>
+            </section>
+          )}
 
-        {!hasVideoStage && (
-          <div className="call-audio-layout">
-              <div className="call-audio-wallpaper" aria-hidden="true" />
-              <div className="call-audio-identity">
-                <div className="call-audio-participants">
-                  {callParticipants.map((participant) => (
-                    <div className="call-audio-participant" key={participant.id}>
-                      <AvatarBadge
-                        name={participant.displayName}
-                        avatarUrl={participant.avatarUrl}
-                        size="xl"
-                        pulse={status === "CONNECTED" && !call.heldBy}
-                      />
-                      <span className="text-sm font-semibold call-text-primary">{participant.displayName}</span>
-                    </div>
-                  ))}
+          {showMore && (
+            <section className="call-meeting-popover call-meeting-more-menu call-panel glass-panel" aria-label="More call options">
+              <div className="call-meeting-popover-heading">
+                <h2>More options</h2>
+                <button type="button" className="call-meeting-icon-button" aria-label="Close more options" onClick={() => setShowMore(false)}><X size={16} /></button>
+              </div>
+              <button type="button" className="call-meeting-menu-item" onClick={() => { setShowMore(false); setShowDevices(true); }}>
+                <Settings2 size={17} /> Audio and video settings
+              </button>
+              <button type="button" className="call-meeting-menu-item" onClick={() => void toggleFullscreen()}>
+                {isFullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
+                {isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+              </button>
+            </section>
+          )}
+
+          {showAddPerson && (
+            <section className="call-meeting-popover call-meeting-invite call-panel glass-panel" aria-label="Add person to call" role="dialog" aria-modal="true">
+              <div className="call-meeting-popover-heading">
+                <div>
+                  <h2>Add people</h2>
+                  <p>{participantCount + pendingCount}/4 participants</p>
                 </div>
-                {callParticipants.length > 1 && (
-                  <h2 className="text-sm call-text-secondary">{callParticipants.length + 1} people in this call</h2>
-                )}
-                <p className="text-sm call-text-secondary font-mono tabular-nums" aria-live="polite">
-                  {call.heldBy
-                    ? isHeldByCurrentUser
-                      ? "You put the call on hold"
-                      : `${remoteParticipant.displayName} put the call on hold`
-                    : statusLabel}
-                </p>
+                <button type="button" className="call-meeting-icon-button" aria-label="Close invite panel" onClick={() => setShowAddPerson(false)}><X size={16} /></button>
               </div>
-          </div>
-        )}
+              <label className="call-contact-search">
+                <Search size={16} aria-hidden="true" />
+                <input type="search" aria-label="Search people to add" value={contactQuery} onChange={(event) => setContactQuery(event.target.value)} placeholder="Search people" autoFocus />
+              </label>
+              {call.pendingParticipants?.length ? <p className="call-meeting-hint">Waiting for {call.pendingParticipants.map((item) => item.displayName).join(", ")}…</p> : null}
+              {contactsLoading ? (
+                <div className="call-contact-empty"><LoaderCircle size={16} className="animate-spin" /> Searching…</div>
+              ) : contactsError ? (
+                <p className="call-contact-empty call-contact-error" role="alert">{contactsError}</p>
+              ) : !canInvite ? (
+                <p className="call-contact-empty">This call has reached its four-person limit.</p>
+              ) : contacts.length === 0 ? (
+                <p className="call-contact-empty">No people found.</p>
+              ) : (
+                <ul className="call-contact-list">
+                  {contacts.map((person) => (
+                    <li key={person.id}>
+                      <div className="call-contact-person"><AvatarBadge name={person.displayName} avatarUrl={person.avatarUrl} size="sm" /><span>{person.displayName}</span></div>
+                      <button type="button" className="call-contact-invite" aria-label={`Invite ${person.displayName}`} disabled={Boolean(invitingUserId)} onClick={() => void invitePerson(person)}>
+                        {invitingUserId === person.id ? <LoaderCircle size={16} className="animate-spin" /> : call.pendingParticipants?.some((item) => item.id === person.id) ? <Check size={16} /> : <Users size={16} />}
+                        {call.pendingParticipants?.some((item) => item.id === person.id) ? "Invited" : "Add"}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
 
-        {showNotes && (
-          <section className="call-panel call-audio-popover glass-panel rounded-2xl p-4" aria-label="In-call notes">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold call-text-primary">Private in-call note</h3>
-                <button type="button" className="call-control rounded-lg px-2 py-1 text-xs" onClick={() => setShowNotes(false)}>
-                  Close
-                </button>
-              </div>
-              <textarea
-                aria-label="In-call note"
-                value={notes}
-                onChange={(event) => setNotes(event.target.value)}
-                className="call-select min-h-28 w-full resize-y rounded-xl p-3 text-sm"
-                placeholder="Write a note for yourself…"
-              />
-              <p className="mt-1 text-[11px] call-text-muted">This note stays on this screen and is not shared.</p>
-          </section>
-        )}
+          {visibleError && <p className="call-meeting-error" role="alert"><AlertTriangle size={16} />{visibleError}</p>}
+          {call.heldBy && <p className="call-meeting-hold-state" role="status">{isHeldByCurrentUser ? "You put the call on hold" : `${heldByName} put the call on hold`}</p>}
+        </section>
 
-        {showAddPerson && (
-          <section
-            className="call-panel call-add-person-popover glass-panel rounded-2xl p-4"
-            aria-label="Add person to call"
-            role="dialog"
-            aria-modal="true"
-          >
-            <div className="mb-3 flex items-center justify-between gap-3">
+        {panel && (
+          <aside className="call-meeting-side-panel call-panel glass-panel" aria-label={panel === "chat" ? "In-call chat" : panel === "participants" ? "Participants" : "Meeting details"}>
+            <div className="call-meeting-panel-heading">
               <div>
-                <h3 className="text-sm font-semibold call-text-primary">Add someone</h3>
-                <p className="text-xs call-text-secondary">{callSize + inviteCount}/4 people</p>
+                <h2>{panel === "chat" ? "In-call chat" : panel === "participants" ? "Participants" : "Meeting details"}</h2>
+                <p>{panel === "chat" ? "Messages are only visible during this call." : `${participantCount} of 4 participants`}</p>
               </div>
-              <button type="button" className="call-control rounded-lg px-3 py-1.5 text-xs" onClick={toggleAddPerson}>
-                Close
-              </button>
+              <button type="button" className="call-meeting-icon-button" aria-label="Close panel" onClick={() => setPanel(null)}><X size={18} /></button>
             </div>
-            <label className="call-contact-search">
-              <Search className="w-4 h-4" aria-hidden="true" />
-              <input
-                type="search"
-                aria-label="Search people to add"
-                value={contactQuery}
-                onChange={(event) => setContactQuery(event.target.value)}
-                placeholder="Search people"
-                autoFocus
-              />
-            </label>
-            {call.pendingParticipants?.length ? (
-              <p className="mt-2 text-xs call-text-secondary">
-                Waiting for {call.pendingParticipants.map((participant) => participant.displayName).join(", ")}…
-              </p>
-            ) : null}
-            {contactsLoading ? (
-              <div className="call-contact-empty">
-                <LoaderCircle className="w-4 h-4 animate-spin" aria-hidden="true" />
-                <span>Searching…</span>
-              </div>
-            ) : contactsError ? (
-              <p className="call-contact-empty call-contact-error" role="alert">{contactsError}</p>
-            ) : !canInvite ? (
-              <p className="call-contact-empty">This call has reached its 4-person limit.</p>
-            ) : contacts.length === 0 ? (
-              <p className="call-contact-empty">No people found.</p>
-            ) : (
-              <ul className="call-contact-list">
-                {contacts.map((person) => (
-                  <li key={person.id}>
-                    <div className="call-contact-person">
-                      <AvatarBadge name={person.displayName} avatarUrl={person.avatarUrl} size="sm" />
-                      <span>{person.displayName}</span>
+
+            {panel === "participants" && (
+              <div className="call-meeting-participant-list">
+                {participants.map((participant) => {
+                  const state = call.participantMediaStates?.find((item) => item.id === participant.id);
+                  const isLocal = participant.id === currentUserId;
+                  const muted = isLocal ? micMuted : state?.micMuted ?? (participant.id === remoteParticipant.id && remoteMicMuted);
+                  const cameraOn = isLocal ? cameraEnabled || screenSharing : state?.cameraEnabled ?? (participant.id === remoteParticipant.id ? remoteCameraEnabled : call.callType === "VIDEO");
+                  return (
+                    <div className="call-meeting-participant-row" key={participant.id}>
+                      <AvatarBadge name={participant.displayName} avatarUrl={participant.avatarUrl} size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate">{participant.displayName}{isLocal ? " (you)" : ""}</p>
+                        <span>{muted ? "Microphone off" : "Microphone on"} · {cameraOn ? "Camera on" : "Camera off"}{state?.screenSharing ? " · Presenting" : ""}</span>
+                      </div>
+                      {call.raisedHands?.includes(participant.id) && <Hand size={17} className="call-text-accent" aria-label={`${participant.displayName} raised hand`} />}
                     </div>
-                    <button
-                      type="button"
-                      className="call-contact-invite"
-                      aria-label={`Invite ${person.displayName}`}
-                      disabled={Boolean(invitingUserId) || !canInvite}
-                      onClick={() => void invitePerson(person)}
-                    >
-                      {invitingUserId === person.id ? (
-                        <LoaderCircle className="w-4 h-4 animate-spin" aria-hidden="true" />
-                      ) : call.pendingParticipants?.some((pending) => pending.id === person.id) ? (
-                        <Check className="w-4 h-4" aria-hidden="true" />
-                      ) : (
-                        <UserPlus className="w-4 h-4" aria-hidden="true" />
-                      )}
-                      <span>{call.pendingParticipants?.some((pending) => pending.id === person.id) ? "Invited" : "Add"}</span>
-                    </button>
-                  </li>
+                  );
+                })}
+                {call.pendingParticipants?.map((participant) => (
+                  <div className="call-meeting-participant-row" key={participant.id}>
+                    <AvatarBadge name={participant.displayName} avatarUrl={participant.avatarUrl} size="sm" />
+                    <div className="min-w-0 flex-1"><p className="truncate">{participant.displayName}</p><span>Invited · waiting to join</span></div>
+                  </div>
                 ))}
-              </ul>
+              </div>
             )}
-          </section>
-        )}
 
-        {(callError || visibleMediaError) && (
-          <div
-            role="alert"
-            className="call-alert-warning absolute bottom-3 left-3 right-3 sm:right-auto max-w-xs z-20 rounded-xl px-3 py-2 text-xs flex items-center gap-2"
-          >
-            <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>{callError ?? visibleMediaError}</span>
-          </div>
-        )}
-      </div>
+            {panel === "chat" && (
+              <>
+                <div ref={messageListRef} className="call-meeting-chat-messages" aria-live="polite">
+                  {callMessages.map((item) => (
+                    <article className="call-meeting-chat-message" key={item.id}>
+                      <div><strong>{item.senderName}</strong><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></div>
+                      <p>{item.text}</p>
+                    </article>
+                  ))}
+                  {callMessages.length === 0 && <p className="call-meeting-empty">Messages here are only visible to this call’s participants.</p>}
+                </div>
+                <form className="call-meeting-chat-form" onSubmit={(event) => void submitMessage(event)}>
+                  <textarea aria-label="In-call message" value={message} onChange={(event) => setMessage(event.target.value)} maxLength={1000} rows={2} placeholder="Send a message" />
+                  <button type="submit" className="call-meeting-send-button" aria-label="Send in-call message" disabled={sendingMessage || !message.trim()}>Send</button>
+                </form>
+              </>
+            )}
 
-      {/* Bottom Controls Bar */}
-      <footer className={`${hasVideoStage ? "call-control-bar call-panel glass-panel rounded-2xl px-3 sm:px-6 pt-3 sm:pt-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-4 flex items-center justify-center gap-3 sm:gap-6 z-20 shrink-0 w-full max-w-xl mx-auto" : "call-audio-footer pb-[max(0.25rem,env(safe-area-inset-bottom))]"}`}>
-        {!hasVideoStage ? (
-          <>
-            <div className="call-audio-controls min-w-12 min-h-12" role="group" aria-label="Audio call controls">
-              <button type="button" className="call-audio-action min-w-12 min-h-12" aria-label={cameraEnabled ? "Turn off camera" : "Turn on camera"} aria-pressed={cameraEnabled} onClick={onToggleCamera}>
-                {cameraEnabled ? <VideoOff className="w-6 h-6" aria-hidden="true" /> : <Video className="w-6 h-6" aria-hidden="true" />}
-                <span className="call-audio-action-label">{cameraEnabled ? "Camera off" : "Video call"}</span>
-              </button>
-              <button type="button" className="call-audio-action min-w-12 min-h-12" aria-label="Audio and video settings" aria-pressed={showDevices} onClick={toggleDevices}>
-                <SlidersHorizontal className="w-6 h-6" aria-hidden="true" />
-                <span className="call-audio-action-label">Audio settings</span>
-              </button>
-              <button type="button" className="call-audio-action min-w-12 min-h-12" aria-label="Open in-call notes" aria-pressed={showNotes} onClick={toggleNotes}>
-                <FileText className="w-6 h-6" aria-hidden="true" />
-                <span className="call-audio-action-label">Note</span>
-              </button>
-              <button type="button" className={`call-audio-action min-w-12 min-h-12 ${micMuted ? "call-audio-action--muted" : ""}`} aria-label={micMuted ? "Unmute microphone" : "Mute microphone"} aria-pressed={micMuted} onClick={onToggleMute}>
-                {micMuted ? <MicOff className="w-6 h-6" aria-hidden="true" /> : <Mic className="w-6 h-6" aria-hidden="true" />}
-                <span className="call-audio-action-label">{micMuted ? "Unmute" : "Mute"}</span>
-              </button>
-              <button type="button" className={`call-audio-action min-w-12 min-h-12 ${call.heldBy ? "call-audio-action--muted" : ""}`} aria-label={isHeldByCurrentUser ? "Resume call" : isHeldByOther ? `Call on hold by ${remoteParticipant.displayName}` : "Put call on hold"} aria-pressed={Boolean(call.heldBy)} disabled={holdPending || status !== "CONNECTED" || isHeldByOther || callSize > 2} title={callSize > 2 ? "Hold is only available in one-to-one calls" : undefined} onClick={() => void toggleHold()}>
-                {isHeldByCurrentUser ? <Play className="w-6 h-6" aria-hidden="true" /> : <Pause className="w-6 h-6" aria-hidden="true" />}
-                <span className="call-audio-action-label">{isHeldByCurrentUser ? "Resume" : "Hold"}</span>
-              </button>
-              <button type="button" className="call-audio-action min-w-12 min-h-12" aria-label={screenSharing ? "Stop sharing screen" : "Share screen"} aria-pressed={screenSharing} disabled={screenShareStarting || Boolean(screenShareUnavailableReason)} onClick={onToggleScreenShare} title={screenShareUnavailableReason ?? undefined}>
-                {screenSharing ? <ScreenShareOff className="w-6 h-6" aria-hidden="true" /> : <ScreenShare className="w-6 h-6" aria-hidden="true" />}
-                <span className="call-audio-action-label">{screenSharing ? "Stop share" : "Share screen"}</span>
-              </button>
-            </div>
-            <div className="call-audio-bottom-controls" role="group" aria-label="Call actions">
-              <button type="button" className="call-audio-bottom-control" aria-label="Audio output settings" onClick={toggleDevices}>
-                <Bluetooth className="w-6 h-6" aria-hidden="true" />
-              </button>
-              <button type="button" className="call-danger-button call-audio-bottom-control" aria-label="End call" onClick={onEndCall}>
-                <PhoneOff className="w-6 h-6" aria-hidden="true" />
-              </button>
-              <button type="button" className="call-audio-bottom-control" aria-label="Add person to call" aria-pressed={showAddPerson} onClick={toggleAddPerson} disabled={!canInvite}>
-                <UserPlus className="w-6 h-6" aria-hidden="true" />
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-        <button
-          type="button"
-          aria-label="Add person to call"
-          aria-pressed={showAddPerson}
-          onClick={toggleAddPerson}
-          disabled={!canInvite}
-          className="call-control call-secondary-control rounded-full inline-flex items-center justify-center disabled:opacity-50"
-          title={canInvite ? "Add person to call" : "This call has reached its 4-person limit"}
-        >
-          <UserPlus className="w-5 h-5" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          aria-label={screenSharing ? "Stop sharing screen" : screenShareStarting ? "Starting screen share" : screenShareUnavailableReason ? "Screen sharing unavailable" : "Share screen"}
-          aria-pressed={screenSharing}
-          disabled={screenShareStarting || Boolean(screenShareUnavailableReason)}
-          onClick={onToggleScreenShare}
-          className="call-control call-secondary-control rounded-full inline-flex items-center justify-center"
-          title={screenSharing ? "Stop sharing screen" : screenShareUnavailableReason ?? "Share screen"}
-        >
-          {screenSharing ? <ScreenShareOff className="w-5 h-5" aria-hidden="true" /> : <ScreenShare className="w-5 h-5" aria-hidden="true" />}
-        </button>
-        {hasVideoStage && (
-          <>
-            <button
-              type="button"
-              aria-label={pinnedParticipant === "remote" ? "Pin your video" : `Pin ${remoteParticipant.displayName}'s video`}
-              aria-pressed={pinnedParticipant === "local"}
-              onClick={() => setPinnedParticipant((current) => current === "remote" ? "local" : "remote")}
-              className="call-control call-secondary-control rounded-full inline-flex items-center justify-center"
-              title={pinnedParticipant === "remote" ? "Pin your video" : `Pin ${remoteParticipant.displayName}'s video`}
-            >
-              <Pin className="w-5 h-5" aria-hidden="true" />
+            {panel === "details" && (
+              <div className="call-meeting-details">
+                <dl>
+                  <div><dt>Call type</dt><dd>{call.callType === "VIDEO" ? "Video call" : "Audio call"}</dd></div>
+                  <div><dt>Duration</dt><dd>{status === "CONNECTING" || status === "RECONNECTING" ? statusLabel : formatCallDuration(durationSeconds)}</dd></div>
+                  <div><dt>Participants</dt><dd>{participantCount} of 4</dd></div>
+                  <div><dt>Connection</dt><dd className="capitalize">{connectionQuality}</dd></div>
+                  <div><dt>Call ID</dt><dd className="call-meeting-id">{call.callId}</dd></div>
+                </dl>
+                <label className="call-meeting-field call-meeting-notes">
+                  <span>Private note</span>
+                  <textarea aria-label="Private in-call note" value={notes} onChange={(event) => setNotes(event.target.value)} rows={4} placeholder="Only visible to you" />
+                </label>
+              </div>
+            )}
+          </aside>
+        )}
+      </main>
+
+      {latestReaction && (
+        <div key={`reaction-control-${latestReaction.id}`} className="call-meeting-reaction-floating" aria-hidden="true">
+          {latestReaction.reaction}
+        </div>
+      )}
+
+      {showReactions && (
+        <div className="call-meeting-reaction-picker call-panel glass-panel" role="group" aria-label="Quick reactions">
+          {REACTIONS.map((reaction) => (
+            <button key={reaction} type="button" aria-label={`Send ${reaction} reaction`} title={`Send ${reaction}`} onClick={() => { void onSendReaction(reaction); setShowReactions(false); }}>
+              {reaction}
             </button>
-          </>
-        )}
-        <button
-          type="button"
-          aria-label={micMuted ? "Unmute microphone" : "Mute microphone"}
-          aria-pressed={micMuted}
-          onClick={onToggleMute}
-          className={`call-main-control w-12 h-12 sm:w-14 sm:h-14 min-w-12 min-h-12 rounded-full inline-flex items-center justify-center transition active:scale-95 ${
-            micMuted ? "call-control--muted" : "call-control"
-          }`}
-          title={micMuted ? "Unmute" : "Mute"}
-        >
-          {micMuted ? <MicOff className="w-6 h-6" aria-hidden="true" /> : <Mic className="w-6 h-6" aria-hidden="true" />}
-        </button>
+          ))}
+        </div>
+      )}
 
-        {!isVideoCall && (
-          <button
-            type="button"
-            aria-label={
-              isHeldByCurrentUser
-                ? "Resume call"
-                : isHeldByOther
-                ? `Call on hold by ${remoteParticipant.displayName}`
-                : "Put call on hold"
-            }
-            aria-pressed={Boolean(call.heldBy)}
-            onClick={() => void toggleHold()}
-            className={`w-12 h-12 sm:w-14 sm:h-14 min-w-12 min-h-12 rounded-full inline-flex items-center justify-center transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${
-              call.heldBy ? "call-control--muted" : "call-control"
-            }`}
-            disabled={holdPending || status !== "CONNECTED" || isHeldByOther}
-            title={isHeldByCurrentUser ? "Resume call" : "Put call on hold"}
-          >
-            {isHeldByCurrentUser ? (
-              <Play className="w-6 h-6" aria-hidden="true" />
-            ) : (
-              <Pause className="w-6 h-6" aria-hidden="true" />
-            )}
+      <footer className="call-meeting-toolbar call-panel glass-panel pb-[max(0.55rem,env(safe-area-inset-bottom))]" aria-label="Call controls">
+        <div className="call-meeting-toolbar-cluster">
+          <button type="button" className="call-meeting-tool" aria-label="Participants" aria-pressed={panel === "participants"} title="Participants" onClick={() => togglePanel("participants")}>
+            <Users size={20} /><span>{participantCount}</span>
           </button>
-        )}
+          <button type="button" className="call-meeting-tool" aria-label="In-call chat" aria-pressed={panel === "chat"} title="In-call chat" onClick={() => togglePanel("chat")}><MessageSquare size={20} /></button>
+          <button type="button" className="call-meeting-tool" aria-label="Add person to call" title={canInvite ? "Add person" : "Call has reached its four-person limit"} disabled={!canInvite} onClick={() => { setPanel(null); setShowAddPerson((visible) => !visible); }}><Users size={20} /><span className="call-meeting-tool-plus">+</span></button>
+        </div>
 
-        {hasVideoStage && (
-          <button
-            type="button"
-            aria-label={cameraEnabled ? "Turn off camera" : "Turn on camera"}
-            aria-pressed={cameraEnabled}
-            onClick={onToggleCamera}
-            className={`call-main-control rounded-full inline-flex items-center justify-center transition active:scale-95 ${
-              !cameraEnabled
-                ? "call-control--muted"
-                : "call-control"
-            }`}
-            title={cameraEnabled ? "Camera off" : "Camera on"}
-          >
-            {cameraEnabled ? (
-              <Video className="w-6 h-6" aria-hidden="true" />
-            ) : (
-              <VideoOff className="w-6 h-6" aria-hidden="true" />
-            )}
+        <div className={`call-meeting-toolbar-cluster call-meeting-primary-tools ${call.callType === "AUDIO" && !cameraEnabled && !remoteCameraEnabled ? "call-audio-controls" : ""}`}>
+          <button type="button" className={`call-meeting-tool call-meeting-primary min-w-12 min-h-12 ${micMuted ? "call-meeting-tool--muted" : ""}`} aria-label={micMuted ? "Unmute microphone" : "Mute microphone"} aria-pressed={micMuted} title={micMuted ? "Unmute microphone" : "Mute microphone"} onClick={onToggleMute}>
+            {micMuted ? <MicOff size={20} /> : <Mic size={20} />}
           </button>
-        )}
+          <button type="button" className={`call-meeting-tool call-meeting-primary ${!cameraEnabled ? "call-meeting-tool--muted" : ""}`} aria-label={cameraEnabled ? "Turn off camera" : "Turn on camera"} aria-pressed={cameraEnabled} title={cameraEnabled ? "Turn off camera" : "Turn on camera"} onClick={onToggleCamera}>
+            {cameraEnabled ? <Video size={20} /> : <VideoOff size={20} />}
+          </button>
+          <button type="button" className={`call-meeting-tool call-meeting-primary ${screenSharing ? "call-meeting-tool--active" : ""}`} aria-label={screenSharing ? "Stop sharing screen" : screenShareStarting ? "Starting screen share" : screenShareUnavailableReason ? "Screen sharing unavailable" : "Share screen"} aria-pressed={screenSharing} title={screenShareUnavailableReason ?? (screenSharing ? "Stop sharing screen" : "Share screen")} disabled={screenShareStarting || Boolean(screenShareUnavailableReason)} onClick={onToggleScreenShare}>
+            <MonitorUp size={20} />
+          </button>
+          <button type="button" className={`call-meeting-tool call-meeting-primary ${localHandRaised ? "call-meeting-tool--active" : ""}`} aria-label={localHandRaised ? "Lower hand" : "Raise hand"} aria-pressed={localHandRaised} title={localHandRaised ? "Lower hand" : "Raise hand"} onClick={() => void onToggleHandRaise()}>
+            <Hand size={20} />
+          </button>
+          <button type="button" className={`call-meeting-tool call-meeting-primary ${showReactions ? "call-meeting-tool--active" : ""}`} aria-label="Reactions" aria-pressed={showReactions} title="Reactions" onClick={() => { setShowReactions((value) => !value); setShowMore(false); }}>
+            <span aria-hidden="true">☺</span>
+          </button>
+        </div>
 
-        <button
-          type="button"
-          aria-label="End call"
-          onClick={onEndCall}
-          className="call-danger-button call-end-control w-14 h-12 sm:w-16 sm:h-14 min-w-14 min-h-12 rounded-full inline-flex items-center justify-center shadow-lg transition active:scale-95"
-          title="End call"
-        >
-          <PhoneOff className="w-6 h-6" aria-hidden="true" />
-        </button>
-          </>
-        )}
+        <div className="call-meeting-toolbar-cluster">
+          <button type="button" className="call-meeting-tool" aria-label="Audio output settings" aria-pressed={showDevices} title="Audio and video settings" onClick={() => { setPanel(null); setShowDevices((value) => !value); }}><Settings2 size={20} /></button>
+          <button type="button" className="call-meeting-tool" aria-label="Open in-call notes" title="Private notes" onClick={() => togglePanel("details")}><FileText size={20} /></button>
+          <button type="button" className={`call-meeting-tool ${showMore ? "call-meeting-tool--active" : ""}`} aria-label="More options" aria-pressed={showMore} title="More options" onClick={() => { setShowMore((value) => !value); setShowDevices(false); }}><MoreHorizontal size={20} /></button>
+          {call.callType === "AUDIO" && participantCount === 2 && (
+            <button type="button" className={`call-meeting-tool ${call.heldBy ? "call-meeting-tool--muted" : ""}`} aria-label={isHeldByCurrentUser ? "Resume call" : call.heldBy ? `Call on hold by ${heldByName}` : "Put call on hold"} aria-pressed={Boolean(call.heldBy)} disabled={holdPending || status !== "CONNECTED" || Boolean(call.heldBy && !isHeldByCurrentUser)} title={isHeldByCurrentUser ? "Resume call" : "Put call on hold"} onClick={() => void toggleHold()}>
+              {isHeldByCurrentUser ? <Play size={20} /> : <Pause size={20} />}
+            </button>
+          )}
+          <button type="button" className="call-meeting-tool call-meeting-leave" aria-label="End call" title="Leave call" onClick={onEndCall}><PhoneOff size={20} /></button>
+        </div>
       </footer>
     </div>
   );

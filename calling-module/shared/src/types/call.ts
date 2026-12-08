@@ -25,13 +25,33 @@ export interface CallParticipantProfile {
   online?: boolean;
 }
 
+export interface CallParticipantMediaState {
+  id: string;
+  micMuted: boolean;
+  cameraEnabled: boolean;
+  screenSharing?: boolean;
+}
+
+export interface CallMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  createdAt: string;
+}
+
+export type CallReaction = "👍" | "❤️" | "😂" | "🎉" | "👏";
+
 export interface CallRecord {
   callId: string;
   callerId: string;
   receiverId: string;
   participants?: CallParticipantProfile[];
+  participantMediaStates?: CallParticipantMediaState[];
+  raisedHands?: string[];
   participantHistory?: CallParticipantProfile[];
   pendingParticipants?: CallParticipantProfile[];
+  messages?: CallMessage[];
   callType: CallType;
   status: CallStatus;
   startedAt: string;

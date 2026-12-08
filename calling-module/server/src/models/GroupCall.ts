@@ -7,6 +7,9 @@ const participantSchema = new Schema(
     displayName: { type: String, required: true },
     avatarUrl: String,
     handRaised: { type: Boolean, default: false },
+    micMuted: { type: Boolean, default: false },
+    cameraEnabled: { type: Boolean, default: false },
+    screenSharing: { type: Boolean, default: false },
   },
   { _id: false }
 );
@@ -66,6 +69,9 @@ export function toGroupCallRecord(doc: any): GroupCallRecord {
       displayName: p.displayName,
       ...(p.avatarUrl ? { avatarUrl: p.avatarUrl } : {}),
       handRaised: Boolean(p.handRaised),
+      micMuted: Boolean(p.micMuted),
+      cameraEnabled: Boolean(p.cameraEnabled),
+      screenSharing: Boolean(p.screenSharing),
     })),
     messages: (doc.messages ?? []).map((m: any) => ({
       id: m.id,

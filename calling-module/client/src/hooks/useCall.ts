@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
-import type { CallEndReason, CallParticipantProfile } from "@cipherchat-calling/shared";
+import type { CallEndReason, CallParticipantProfile, CallReaction } from "@cipherchat-calling/shared";
 import type { CallManager } from "../services/callManager";
 import { useLocalMedia } from "./useLocalMedia";
 import { usePeerConnection } from "./usePeerConnection";
@@ -34,6 +34,9 @@ export function useCall(manager: CallManager) {
   );
   const acceptParticipantInvite = useCallback(() => manager.acceptParticipantInvite(), [manager]);
   const rejectParticipantInvite = useCallback(() => manager.rejectParticipantInvite(), [manager]);
+  const toggleHandRaise = useCallback(() => manager.toggleHandRaise(), [manager]);
+  const sendReaction = useCallback((reaction: CallReaction) => manager.sendReaction(reaction), [manager]);
+  const sendMessage = useCallback((text: string) => manager.sendMessage(text), [manager]);
   const dismissEndedScreen = useCallback(() => manager.dismissEndedScreen(), [manager]);
 
   return {
@@ -41,6 +44,7 @@ export function useCall(manager: CallManager) {
     activeCall: snap.activeCall,
     participantInvite: snap.participantInvite,
     remoteStreams: snap.remoteStreams,
+    latestReaction: snap.latestReaction,
     endedCall: snap.endedCall,
     remoteParticipant: snap.remoteParticipant,
     remoteMicMuted: snap.remoteMicMuted,
@@ -60,6 +64,9 @@ export function useCall(manager: CallManager) {
     inviteParticipant,
     acceptParticipantInvite,
     rejectParticipantInvite,
+    toggleHandRaise,
+    sendReaction,
+    sendMessage,
     dismissEndedScreen,
     apiService: manager.getApiService(),
     ...localMedia,

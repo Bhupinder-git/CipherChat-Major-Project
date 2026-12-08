@@ -1,5 +1,12 @@
 import type { CallStatus } from "../constants/callStates.js";
-import type { CallEndReason, CallParticipantProfile, CallRecord, CallType } from "../types/call.js";
+import type {
+  CallEndReason,
+  CallMessage,
+  CallParticipantProfile,
+  CallReaction,
+  CallRecord,
+  CallType,
+} from "../types/call.js";
 import type { GroupCallReaction, GroupCallRecord } from "../types/groupCall.js";
 
 export interface RTCSessionDescriptionPayload {
@@ -38,6 +45,10 @@ export const SOCKET_EVENTS = {
   CALL_TIMEOUT: "call:timeout",
   CALL_STATE: "call:state",
   CALL_MEDIA_STATE: "call:media-state",
+  CALL_HAND_RAISE: "call:hand-raise",
+  CALL_HAND_STATE: "call:hand-state",
+  CALL_REACTION: "call:reaction",
+  CALL_MESSAGE: "call:message",
   CALL_INVITE_PARTICIPANT: "call:invite-participant",
   CALL_PARTICIPANT_INVITE: "call:participant-invite",
   CALL_PARTICIPANT_ACCEPT: "call:participant-accept",
@@ -53,6 +64,7 @@ export const SOCKET_EVENTS = {
   GROUP_CALL_JOIN: "group-call:join",
   GROUP_CALL_LEAVE: "group-call:leave",
   GROUP_CALL_HAND_RAISE: "group-call:hand-raise",
+  GROUP_CALL_MEDIA_STATE: "group-call:media-state",
   GROUP_CALL_REACTION: "group-call:reaction",
   GROUP_CALL_MESSAGE: "group-call:message",
   GROUP_CALL_OFFER: "group-call:offer",
@@ -106,7 +118,20 @@ export interface ClientToServerEvents {
     callId: string;
     micMuted: boolean;
     cameraEnabled: boolean;
+    screenSharing?: boolean;
   }) => void;
+  [SOCKET_EVENTS.CALL_HAND_RAISE]: (
+    payload: { callId: string; handRaised: boolean },
+    ack?: (res: CallAckResponse) => void
+  ) => void;
+  [SOCKET_EVENTS.CALL_REACTION]: (
+    payload: { callId: string; reaction: CallReaction },
+    ack?: (res: CallAckResponse) => void
+  ) => void;
+  [SOCKET_EVENTS.CALL_MESSAGE]: (
+    payload: { callId: string; text: string },
+    ack?: (res: CallAckResponse) => void
+  ) => void;
   [SOCKET_EVENTS.CALL_INVITE_PARTICIPANT]: (
     payload: { callId: string; targetUserId: string },
     ack?: (res: CallAckResponse) => void
@@ -137,6 +162,12 @@ export interface ClientToServerEvents {
   ) => void;
   [SOCKET_EVENTS.GROUP_CALL_LEAVE]: (payload: { callId: string }) => void;
   [SOCKET_EVENTS.GROUP_CALL_HAND_RAISE]: (payload: { callId: string; handRaised: boolean }) => void;
+  [SOCKET_EVENTS.GROUP_CALL_MEDIA_STATE]: (payload: {
+    callId: string;
+    micMuted: boolean;
+    cameraEnabled: boolean;
+    screenSharing?: boolean;
+  }) => void;
   [SOCKET_EVENTS.GROUP_CALL_REACTION]: (payload: { callId: string; reaction: GroupCallReaction }) => void;
   [SOCKET_EVENTS.GROUP_CALL_MESSAGE]: (
     payload: { callId: string; text: string },
@@ -228,7 +259,21 @@ export interface ServerToClientEvents {
     userId: string;
     micMuted: boolean;
     cameraEnabled: boolean;
+    screenSharing: boolean;
+    call: CallRecord;
   }) => void;
+  [SOCKET_EVENTS.CALL_HAND_STATE]: (payload: {
+    callId: string;
+    userId: string;
+    handRaised: boolean;
+    call: CallRecord;
+  }) => void;
+  [SOCKET_EVENTS.CALL_REACTION]: (payload: {
+    callId: string;
+    userId: string;
+    reaction: CallReaction;
+  }) => void;
+  [SOCKET_EVENTS.CALL_MESSAGE]: (payload: { callId: string; message: CallMessage }) => void;
   [SOCKET_EVENTS.CALL_PARTICIPANT_INVITE]: (payload: {
     callId: string;
     call: CallRecord;

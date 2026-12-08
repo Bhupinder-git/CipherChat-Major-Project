@@ -3,7 +3,10 @@ import {
   canTransitionCallState,
   isTerminalCallState,
   type CallEndReason,
+  type CallMessage,
   type CallParticipantProfile,
+  type CallParticipantMediaState,
+  type CallReaction,
   type CallRecord,
   type CallStatus,
   type CallType,
@@ -83,6 +86,20 @@ export class CallService {
         id: participant.id,
         displayName: participant.displayName,
         ...(participant.avatarUrl ? { avatarUrl: participant.avatarUrl } : {}),
+      })),
+      participantMediaStates: (doc.participantMediaStates ?? []).map((state: CallParticipantMediaState) => ({
+        id: state.id,
+        micMuted: Boolean(state.micMuted),
+        cameraEnabled: Boolean(state.cameraEnabled),
+        screenSharing: Boolean(state.screenSharing),
+      })),
+      raisedHands: doc.raisedHands ?? [],
+      messages: (doc.messages ?? []).map((message: CallMessage) => ({
+        id: message.id,
+        senderId: message.senderId,
+        senderName: message.senderName,
+        text: message.text,
+        createdAt: new Date(message.createdAt).toISOString(),
       })),
       callType: doc.callType,
       status: doc.status,
@@ -702,6 +719,108 @@ export class CallService {
       throw new CallServiceError("Call has already ended", "INVALID_STATE", 409);
     }
     return this.toCallRecord(doc);
+  }
+
+  async updateParticipantMediaState(
+    callId: string,
+    userId: string,
+    mediaState: { micMuted: boolean; cameraEnabled: boolean; screenSharing?: boolean }
+  ): Promise<CallRecord> {
+    const filter = { callId, status: { $in: ACTIVE_STATUSES }, "participants.id": userId };
+    const state = {
+      id: userId,
+      ...mediaState,
+    };
+    const updateExisting = () => CallModel.findOneAndUpdate(
+      { ...filter, "participantMediaStates.id": userId },
+      {
+        $set: {
+          "participantMediaStates.$.micMuted": mediaState.micMuted,
+          "participantMediaStates.$.cameraEnabled": mediaState.cameraEnabled,
+          "participantMediaStates.$.screenSharing": Boolean(mediaState.screenSharing),
+        },
+      },
+      { new: true }
+    ).lean();
+
+    let updated = await updateExisting();
+    if (!updated) {
+      updated = await CallModel.findOneAndUpdate(
+        { ...filter, "participantMediaStates.id": { $ne: userId } },
+        { $push: { participantMediaStates: state } },
+        { new: true }
+      ).lean();
+    }
+    if (!updated) updated = await updateExisting();
+    if (!updated) {
+      const current = await CallModel.findOne({ callId }).lean();
+      if (!current) throw new CallServiceError("Call not found", "NOT_FOUND", 404);
+      if (!(this.toCallRecord(current).participants ?? []).some((participant) => participant.id === userId)) {
+        throw new CallServiceError("Not a participant of this call", "UNAUTHORIZED", 403);
+      }
+      throw new CallServiceError("Call is no longer active", "INVALID_STATE", 409);
+    }
+    return this.toCallRecord(updated);
+  }
+
+  async setParticipantHandRaised(callId: string, userId: string, handRaised: boolean): Promise<CallRecord> {
+    const filter = { callId, status: { $in: ACTIVE_STATUSES }, "participants.id": userId };
+    const update = handRaised
+      ? { $addToSet: { raisedHands: userId } }
+      : { $pull: { raisedHands: userId } };
+    const updated = await CallModel.findOneAndUpdate(filter, update, { new: true }).lean();
+    if (!updated) {
+      const current = await CallModel.findOne({ callId }).lean();
+      if (!current) throw new CallServiceError("Call not found", "NOT_FOUND", 404);
+      if (!(this.toCallRecord(current).participants ?? []).some((participant) => participant.id === userId)) {
+        throw new CallServiceError("Not a participant of this call", "UNAUTHORIZED", 403);
+      }
+      throw new CallServiceError("Call is no longer active", "INVALID_STATE", 409);
+    }
+    return this.toCallRecord(updated);
+  }
+
+  async sendCallMessage(callId: string, user: CallParticipantProfile, text: string) {
+    const trimmed = text.trim();
+    if (!trimmed || trimmed.length > 1000) {
+      throw new CallServiceError("Message must be between 1 and 1000 characters", "VALIDATION_ERROR", 400);
+    }
+    const message: CallMessage = {
+      id: crypto.randomUUID(),
+      senderId: user.id,
+      senderName: user.displayName,
+      text: trimmed,
+      createdAt: new Date().toISOString(),
+    };
+    const updated = await CallModel.findOneAndUpdate(
+      { callId, status: { $in: ACTIVE_STATUSES }, "participants.id": user.id },
+      { $push: { messages: { $each: [message], $slice: -100 } } },
+      { new: true }
+    ).lean();
+    if (!updated) {
+      const current = await CallModel.findOne({ callId }).lean();
+      if (!current) throw new CallServiceError("Call not found", "NOT_FOUND", 404);
+      if (!(this.toCallRecord(current).participants ?? []).some((participant) => participant.id === user.id)) {
+        throw new CallServiceError("Not a participant of this call", "UNAUTHORIZED", 403);
+      }
+      throw new CallServiceError("Call is no longer active", "INVALID_STATE", 409);
+    }
+    return { call: this.toCallRecord(updated), message };
+  }
+
+  async validateCallReaction(callId: string, userId: string, reaction: CallReaction): Promise<CallRecord> {
+    if (!["👍", "❤️", "😂", "🎉", "👏"].includes(reaction)) {
+      throw new CallServiceError("Unsupported reaction", "VALIDATION_ERROR", 400);
+    }
+    const call = await this.getCallById(callId);
+    if (!call) throw new CallServiceError("Call not found", "NOT_FOUND", 404);
+    if (!(call.participants ?? []).some((participant) => participant.id === userId)) {
+      throw new CallServiceError("Not a participant of this call", "UNAUTHORIZED", 403);
+    }
+    if (isTerminalCallState(call.status)) {
+      throw new CallServiceError("Call has already ended", "INVALID_STATE", 409);
+    }
+    return call;
   }
 
   async handleParticipantDisconnected(userId: string): Promise<void> {

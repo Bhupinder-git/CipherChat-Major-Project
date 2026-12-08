@@ -4,6 +4,7 @@ import {
   type CallAuthAdapter,
   type CallEndReason,
   type CallParticipantProfile,
+  type CallReaction,
   type CallRecord,
   type CallStatus,
   type CallType,
@@ -50,6 +51,7 @@ export interface CallManagerSnapshot {
   selectedAudioInputId: string;
   selectedVideoInputId: string;
   durationSeconds: number;
+  latestReaction: { userId: string; reaction: CallReaction; id: number } | null;
 }
 
 const DEFAULT_SNAPSHOT: CallManagerSnapshot = {
@@ -82,6 +84,7 @@ const DEFAULT_SNAPSHOT: CallManagerSnapshot = {
   selectedAudioInputId: "",
   selectedVideoInputId: "",
   durationSeconds: 0,
+  latestReaction: null,
 };
 
 function getAudioConstraints(deviceId?: string): MediaTrackConstraints {
@@ -133,6 +136,7 @@ export class CallManager {
   private screenShareTrack: MediaStreamTrack | null = null;
   private screenShareSenders: RTCRtpSender[] = [];
   private cameraTrackBeforeShare: MediaStreamTrack | null = null;
+  private reactionId = 0;
 
   constructor(private readonly adapter: CallAuthAdapter) {
     this.apiService = new CallApiService(adapter);
@@ -324,6 +328,7 @@ export class CallManager {
       callState: ack.call.status,
       signalingError: null,
     });
+    this.sendCurrentMediaState(ack.call.callId);
     return true;
   }
 
@@ -355,6 +360,7 @@ export class CallManager {
     }
 
     this.setSnapshot({ activeCall: ack.call, callState: ack.call.status });
+    this.sendCurrentMediaState(ack.call.callId);
     return true;
   }
 
@@ -405,6 +411,7 @@ export class CallManager {
       return false;
     }
     this.setSnapshot({ activeCall: ack.call, callState: "CONNECTING" });
+    this.sendCurrentMediaState(ack.call.callId);
     return true;
   }
 
@@ -413,6 +420,53 @@ export class CallManager {
     if (!invite) return;
     const ack = await this.signaling.rejectParticipantInvite(invite.call.callId);
     this.setSnapshot({ participantInvite: null, signalingError: ack.ok ? null : ack.error });
+  }
+
+  async toggleHandRaise(): Promise<boolean> {
+    const call = this.snapshot.activeCall;
+    if (!call) return false;
+    const ack = await this.signaling.setHandRaised(
+      call.callId,
+      !call.raisedHands?.includes(this.adapter.user.id)
+    );
+    if (!ack.ok || !ack.call) {
+      this.setSnapshot({ signalingError: ack.error ?? "Unable to update your raised hand." });
+      return false;
+    }
+    this.setSnapshot({ activeCall: ack.call, signalingError: null });
+    return true;
+  }
+
+  async sendReaction(reaction: CallReaction): Promise<boolean> {
+    const call = this.snapshot.activeCall;
+    if (!call) return false;
+    const ack = await this.signaling.sendReaction(call.callId, reaction);
+    if (!ack.ok) {
+      this.setSnapshot({ signalingError: ack.error ?? "Unable to send reaction." });
+      return false;
+    }
+    return true;
+  }
+
+  async sendMessage(text: string): Promise<boolean> {
+    const call = this.snapshot.activeCall;
+    if (!call || !text.trim()) return false;
+    const ack = await this.signaling.sendMessage(call.callId, text);
+    if (!ack.ok || !ack.call) {
+      this.setSnapshot({ signalingError: ack.error ?? "Message was not sent." });
+      return false;
+    }
+    this.setSnapshot({ activeCall: ack.call, signalingError: null });
+    return true;
+  }
+
+  private sendCurrentMediaState(callId: string) {
+    this.signaling.sendMediaState({
+      callId,
+      micMuted: this.snapshot.micMuted,
+      cameraEnabled: this.snapshot.screenSharing || this.snapshot.cameraEnabled,
+      screenSharing: this.snapshot.screenSharing,
+    });
   }
 
   async rejectIncomingCall() {
@@ -495,6 +549,7 @@ export class CallManager {
         callId: this.snapshot.activeCall.callId,
         micMuted: nextMuted,
         cameraEnabled: this.snapshot.screenSharing || this.snapshot.cameraEnabled,
+        screenSharing: this.snapshot.screenSharing,
       });
     }
   }
@@ -579,6 +634,7 @@ export class CallManager {
               callId: this.snapshot.activeCall.callId,
               micMuted: this.snapshot.micMuted,
               cameraEnabled: true,
+              screenSharing: this.snapshot.screenSharing,
             });
           }
         }
@@ -598,6 +654,7 @@ export class CallManager {
         callId: this.snapshot.activeCall.callId,
         micMuted: this.snapshot.micMuted,
         cameraEnabled: this.snapshot.screenSharing || nextEnabled,
+        screenSharing: this.snapshot.screenSharing,
       });
     }
   }
@@ -694,6 +751,7 @@ export class CallManager {
         callId: call.callId,
         micMuted: this.snapshot.micMuted,
         cameraEnabled: true,
+        screenSharing: true,
       });
       return true;
     } catch (error) {
@@ -745,6 +803,7 @@ export class CallManager {
           callId: this.snapshot.activeCall.callId,
           micMuted: this.snapshot.micMuted,
           cameraEnabled: this.snapshot.cameraEnabled,
+          screenSharing: false,
         });
       }
     }
@@ -1252,12 +1311,31 @@ export class CallManager {
       this.setSnapshot({ activeCall: call, callState: status });
     });
 
-    socket.on(SOCKET_EVENTS.CALL_MEDIA_STATE, ({ callId, userId, micMuted, cameraEnabled }) => {
+    socket.on(SOCKET_EVENTS.CALL_MEDIA_STATE, ({ callId, userId, micMuted, cameraEnabled, call }) => {
       if (this.snapshot.activeCall?.callId !== callId) return;
       if (userId === this.adapter.user.id) return;
-      if (userId === this.snapshot.remoteParticipant?.id) {
-        this.setSnapshot({ remoteMicMuted: micMuted, remoteCameraEnabled: cameraEnabled });
+      this.setSnapshot({
+        activeCall: call,
+        ...(userId === this.snapshot.remoteParticipant?.id
+          ? { remoteMicMuted: micMuted, remoteCameraEnabled: cameraEnabled }
+          : {}),
+      });
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_HAND_STATE, ({ callId, call }) => {
+      if (this.snapshot.activeCall?.callId === callId) this.setSnapshot({ activeCall: call });
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_REACTION, ({ callId, userId, reaction }) => {
+      if (this.snapshot.activeCall?.callId === callId) {
+        this.setSnapshot({ latestReaction: { userId, reaction, id: ++this.reactionId } });
       }
+    });
+
+    socket.on(SOCKET_EVENTS.CALL_MESSAGE, ({ callId, message }) => {
+      const call = this.snapshot.activeCall;
+      if (!call || call.callId !== callId || call.messages?.some((item) => item.id === message.id)) return;
+      this.setSnapshot({ activeCall: { ...call, messages: [...(call.messages ?? []), message] } });
     });
   }
 
@@ -1377,6 +1455,7 @@ export class CallManager {
       cameraEnabled: false,
       remoteMicMuted: false,
       remoteCameraEnabled: false,
+      latestReaction: null,
       connectionQuality: "unknown",
       iceConnectionState: "new",
       peerConnectionState: "new",
