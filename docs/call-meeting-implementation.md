@@ -7,6 +7,7 @@
 - `calling-module/client/src/components/GroupCallView.tsx` uses the same meeting layout while retaining group-call chat and signaling.
 - `calling-module/client/src/call-overlay.css` contains theme-token-based meeting surfaces, touch targets, safe-area spacing, and responsive/orientation rules.
 - `calling-module/client/src/services/callManager.ts` and `groupCallManager.ts` own WebRTC media/device behavior and synchronize participant state through Socket.IO.
+- `calling-module/client/src/services/callApiService.ts` normalizes both host-app (`username`/`avatar`) and standalone (`displayName`/`avatarUrl`) user-directory results for the invite picker.
 
 ## Signaling and persistence
 

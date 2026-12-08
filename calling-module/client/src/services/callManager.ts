@@ -367,13 +367,22 @@ export class CallManager {
   async inviteParticipant(targetUserId: string): Promise<boolean> {
     const call = this.snapshot.activeCall;
     if (!call || call.heldBy || this.snapshot.callState !== "CONNECTED") return false;
-    const ack = await this.signaling.inviteParticipant(call.callId, targetUserId);
-    if (!ack.ok || !ack.call) {
-      this.setSnapshot({ signalingError: ack.error ?? "Unable to invite this person." });
+    try {
+      const ack = await this.signaling.inviteParticipant(call.callId, targetUserId);
+      if (!ack.ok || !ack.call) {
+        this.setSnapshot({ signalingError: ack.error ?? "Unable to invite this person." });
+        return false;
+      }
+      this.setSnapshot({ activeCall: ack.call, signalingError: null });
+      return true;
+    } catch (error) {
+      this.setSnapshot({
+        signalingError: error instanceof Error && error.message
+          ? error.message
+          : "Unable to invite this person. Check your connection and try again.",
+      });
       return false;
     }
-    this.setSnapshot({ activeCall: ack.call, signalingError: null });
-    return true;
   }
 
   async acceptParticipantInvite(): Promise<boolean> {
@@ -1242,15 +1251,33 @@ export class CallManager {
     });
 
     socket.on(SOCKET_EVENTS.CALL_OFFER, (payload) => {
-      void this.handleRemoteOffer(payload);
+      void this.handleRemoteOffer(payload).catch((error: unknown) => {
+        this.setSnapshot({
+          signalingError: error instanceof Error && error.message
+            ? error.message
+            : "Could not connect the invited participant.",
+        });
+      });
     });
 
     socket.on(SOCKET_EVENTS.CALL_ANSWER, (payload) => {
-      void this.handleRemoteAnswer(payload);
+      void this.handleRemoteAnswer(payload).catch((error: unknown) => {
+        this.setSnapshot({
+          signalingError: error instanceof Error && error.message
+            ? error.message
+            : "Could not complete the participant connection.",
+        });
+      });
     });
 
     socket.on(SOCKET_EVENTS.CALL_ICE_CANDIDATE, (payload) => {
-      void this.handleRemoteIceCandidate(payload);
+      void this.handleRemoteIceCandidate(payload).catch((error: unknown) => {
+        this.setSnapshot({
+          signalingError: error instanceof Error && error.message
+            ? error.message
+            : "Could not update the participant's network connection.",
+        });
+      });
     });
 
     socket.on(SOCKET_EVENTS.CALL_REJECT, ({ callId, call }) => {

@@ -43,6 +43,34 @@ describe("call controls", () => {
     expect(manager.getSnapshot().activeCall?.pendingParticipants).toEqual([pending]);
   });
 
+  it("surfaces signaling failures when inviting a person instead of rejecting", async () => {
+    const call: CallRecord = {
+      callId: "active-call",
+      callerId: "local-user",
+      receiverId: "remote-user",
+      callType: "AUDIO",
+      status: "CONNECTED",
+      participants: [
+        { id: "local-user", displayName: "Local user" },
+        { id: "remote-user", displayName: "Remote user" },
+      ],
+      startedAt: "2026-01-01T10:00:00.000Z",
+      duration: 0,
+      createdAt: "2026-01-01T10:00:00.000Z",
+      updatedAt: "2026-01-01T10:00:00.000Z",
+    };
+    const manager = new CallManager(adapter);
+    const internals = manager as unknown as {
+      setSnapshot: (patch: Partial<CallManagerSnapshot>) => void;
+      signaling: { inviteParticipant: ReturnType<typeof vi.fn> };
+    };
+    internals.setSnapshot({ activeCall: call, callState: "CONNECTED" });
+    internals.signaling.inviteParticipant = vi.fn().mockRejectedValue(new Error("Socket transport failed"));
+
+    await expect(manager.inviteParticipant("friend")).resolves.toBe(false);
+    expect(manager.getSnapshot().signalingError).toBe("Socket transport failed");
+  });
+
   it("sends keypad tones through the active audio sender", () => {
     const insertDTMF = vi.fn();
     const sender = {

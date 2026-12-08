@@ -9,6 +9,15 @@ import type {
   PaginatedCallHistoryResponse,
 } from "@cipherchat-calling/shared";
 
+type UserDirectoryEntry = {
+  id: string;
+  displayName?: string;
+  username?: string;
+  avatarUrl?: string | null;
+  avatar?: string | null;
+  online?: boolean;
+};
+
 export class CallApiService {
   private readonly client: AxiosInstance;
 
@@ -58,10 +67,15 @@ export class CallApiService {
   }
 
   async listDemoUsers(query = ""): Promise<CallParticipantProfile[]> {
-    const res = await this.client.get<{ users: CallParticipantProfile[] }>("/users", {
+    const res = await this.client.get<{ users: UserDirectoryEntry[] }>("/users", {
       params: query ? { query } : undefined,
     });
-    return res.data.users;
+    return res.data.users.map((user) => ({
+      id: user.id,
+      displayName: user.displayName ?? user.username ?? user.id,
+      avatarUrl: user.avatarUrl ?? user.avatar ?? null,
+      ...(typeof user.online === "boolean" ? { online: user.online } : {}),
+    }));
   }
 }
 

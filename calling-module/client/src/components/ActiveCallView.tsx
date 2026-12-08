@@ -286,10 +286,13 @@ export function ActiveCallView({
 
   const invitePerson = async (person: CallParticipantProfile) => {
     setInvitingUserId(person.id);
+    setContactsError("");
     try {
       if (await onInviteParticipant(person.id)) {
         setContacts((current) => current.filter((contact) => contact.id !== person.id));
       }
+    } catch (error) {
+      setContactsError(error instanceof Error && error.message ? error.message : "Could not invite this person. Check your connection and try again.");
     } finally {
       setInvitingUserId(null);
     }

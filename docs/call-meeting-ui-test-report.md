@@ -6,7 +6,7 @@ Validation date: 2026-12-08
 
 | Check | Result |
 |---|---|
-| Calling workspace tests (`npm test` from `calling-module`) | **PASS** — 29 tests: shared 1, server 9, client 19 |
+| Calling workspace tests (`npm test` from `calling-module`) | **PASS** — 32 tests: shared 1, server 9, client 22 |
 | Repository typecheck (`npm run typecheck`) | **PASS** |
 | Calling workspace production build (`npm run build` from `calling-module`) | **PASS** |
 | `git diff --check` | **PASS** |
