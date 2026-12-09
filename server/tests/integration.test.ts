@@ -435,6 +435,42 @@ describe("CipherChat full-stack backend & Socket.IO integration", () => {
     expect((await d.agent.get(`/api/conversations/${groupId}/messages`)).status).toBe(403);
   });
 
+  it("saves contacts and respects search visibility", async () => {
+    const suffix = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const a = await registerAgent(suffix, "contactsA");
+    const b = await registerAgent(suffix, "contactsB");
+    const c = await registerAgent(suffix, "contactsC");
+
+    await b.agent.patch("/api/auth/privacy").send({
+      searchVisibility: "contacts",
+      allowGroupAdds: "contacts_or_dm",
+    });
+    const hiddenFromA = await a.agent.get(`/api/users?query=${encodeURIComponent(b.user.username)}`);
+    expect(hiddenFromA.body.users.some((u: any) => u.id === b.user.id)).toBe(false);
+    expect((await a.agent.post(`/api/contacts/${b.user.id}`)).status).toBe(403);
+    expect(
+      (await a.agent.post("/api/conversations/group").send({ name: "Restricted", memberIds: [b.user.id] })).status
+    ).toBe(403);
+
+    expect((await b.agent.post(`/api/contacts/${a.user.id}`)).status).toBe(200);
+    expect(
+      (await a.agent.post("/api/conversations/group").send({ name: "Contacts allowed", memberIds: [b.user.id] })).status
+    ).toBe(201);
+    const visibleToA = await a.agent.get(`/api/users?query=${encodeURIComponent(b.user.username)}`);
+    expect(visibleToA.body.users.some((u: any) => u.id === b.user.id)).toBe(true);
+
+    const saved = await a.agent.post(`/api/contacts/${b.user.id}`);
+    expect(saved.status).toBe(200);
+    expect(saved.body.contact.id).toBe(b.user.id);
+    expect((await a.agent.get("/api/contacts")).body.contacts.map((u: any) => u.id)).toContain(b.user.id);
+
+    await b.agent.patch("/api/auth/privacy").send({ searchVisibility: "nobody" });
+    expect((await c.agent.get(`/api/users?query=${encodeURIComponent(b.user.username)}`)).body.users).toHaveLength(0);
+    expect((await c.agent.post(`/api/contacts/${b.user.id}`)).status).toBe(403);
+    expect((await a.agent.delete(`/api/contacts/${b.user.id}`)).body.ok).toBe(true);
+    expect((await a.agent.get("/api/contacts")).body.contacts).toHaveLength(0);
+  });
+
   it("Test Suite E: Ghost Mode atomic one-time retrieval, concurrency safety, expiry, and unauthorized access prevention", async () => {
     const suffix = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
     const a = await registerAgent(suffix, "ghA");

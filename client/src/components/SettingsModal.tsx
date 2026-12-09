@@ -282,6 +282,7 @@ export function SettingsModal({
     readReceipts: true,
     allowDirectMessages: "everyone",
     allowGroupAdds: "everyone",
+    searchVisibility: "everyone",
     notificationPreviews: true,
   };
 
@@ -649,6 +650,29 @@ export function SettingsModal({
 
               <div className="px-space-4 py-space-3 flex items-center justify-between gap-space-3">
                 <div>
+                  <p className="text-secondary-md font-medium">Who can find and add you</p>
+                  <p className="text-caption-sm text-light-text-tertiary dark:text-dark-text-tertiary">
+                    Contacts means people you have saved
+                  </p>
+                </div>
+                <select
+                  aria-label="Who can find and add you"
+                  value={privacy.searchVisibility}
+                  onChange={(e) =>
+                    void updatePrivacy({
+                      searchVisibility: e.target.value as "everyone" | "contacts" | "nobody",
+                    })
+                  }
+                  className="px-space-2 py-space-1 rounded-input bg-light-surface/80 dark:bg-dark-surface/80 border border-ink-black/15 dark:border-white/15 text-caption-sm"
+                >
+                  <option value="everyone">Everyone</option>
+                  <option value="contacts">My contacts</option>
+                  <option value="nobody">Nobody</option>
+                </select>
+              </div>
+
+              <div className="px-space-4 py-space-3 flex items-center justify-between gap-space-3">
+                <div>
                   <p className="text-secondary-md font-medium">Direct messages</p>
                   <p className="text-caption-sm text-light-text-tertiary dark:text-dark-text-tertiary">
                     Who can start a new 1-on-1 chat
@@ -683,7 +707,7 @@ export function SettingsModal({
                   className="px-space-2 py-space-1 rounded-input bg-light-surface/80 dark:bg-dark-surface/80 border border-ink-black/15 dark:border-white/15 text-caption-sm"
                 >
                   <option value="everyone">Everyone</option>
-                  <option value="contacts_or_dm">DM contacts only</option>
+                  <option value="contacts_or_dm">Saved contacts or existing DM</option>
                 </select>
               </div>
 

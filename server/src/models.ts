@@ -7,6 +7,7 @@ const privacySchema = new Schema(
     readReceipts: { type: Boolean, default: true },
     allowDirectMessages: { type: String, enum: ["everyone", "shared_groups"], default: "everyone" },
     allowGroupAdds: { type: String, enum: ["everyone", "contacts_or_dm"], default: "everyone" },
+    searchVisibility: { type: String, enum: ["everyone", "contacts", "nobody"], default: "everyone" },
     notificationPreviews: { type: Boolean, default: true },
   },
   { _id: false }
@@ -31,6 +32,7 @@ const userSchema = new Schema(
     autoLockMinutes: { type: Number, default: 0 },
     privacy: { type: privacySchema, default: () => ({}) },
     blockedUsers: { type: [Schema.Types.ObjectId], ref: "User", default: [] },
+    contacts: { type: [Schema.Types.ObjectId], ref: "User", default: [] },
     securityLogs: {
       type: [
         {

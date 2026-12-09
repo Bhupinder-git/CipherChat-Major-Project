@@ -14,6 +14,7 @@ All REST routes are prefixed with `/api`. Protected routes require the `cipherch
 | `POST` | `/api/auth/logout` | Optional | — | `200 { ok: true }`, clears cookie, disconnects matching socket |
 | `GET` | `/api/auth/me` | Required | — | `200 { user }` (includes `email` for self only) |
 | `PATCH` | `/api/auth/me` | Required | `{ username?, avatar? }` (`http`/`https` or `null`) | `200 { user }`; `409` if username taken |
+| `PATCH` | `/api/auth/privacy` | Required | `{ searchVisibility?, allowGroupAdds?, ... }` | `200 { user }`; search visibility is `everyone`, `contacts` (people you saved), or `nobody` |
 | `POST` | `/api/auth/password` | Required | `{ currentPassword, newPassword }` | `200 { user }`, increments `tokenVersion`, rotates cookie |
 | `DELETE` | `/api/auth/me` | Required | `{ password }` | `204`, deletes account, direct chats, updates/deletes groups |
 
@@ -21,7 +22,10 @@ All REST routes are prefixed with `/api`. Protected routes require the `cipherch
 
 | Method | Route | Auth | Request Body / Query | Response & Authorization |
 |---|---|---|---|---|
-| `GET` | `/api/users` | Required | `?query=` | `200 { users }` (max 20, excludes current user, presence included) |
+| `GET` | `/api/users` | Required | `?query=` | `200 { users }` (max 20, excludes current user and blocked users, respects each user's search visibility) |
+| `GET` | `/api/contacts` | Required | — | `200 { contacts }`, returns saved contact profiles |
+| `POST` | `/api/contacts/:userId` | Required | — | `200 { contact }`, saves a discoverable user; respects block and search visibility |
+| `DELETE` | `/api/contacts/:userId` | Required | — | `200 { ok: true, contactId }`, removes a saved contact |
 | `GET` | `/api/conversations` | Required | — | `200 { conversations }` sorted pinned-first then `updatedAt` desc, includes `unreadCount`, `pinned`, `archived` |
 | `POST` | `/api/conversations/direct` | Required | `{ userId }` | `200 { conversation }` (upsert by sorted `participantKey`); `400` if self/missing user |
 | `GET` | `/api/conversations/:id/call-activities` | Direct-conversation member | — | `200 { activities: CallActivityDto[] }`, derived from persisted call records scoped to the exact two participants; used for in-chat activity cards and media-matched callbacks, not user-authored messages; `400` for groups |
@@ -40,6 +44,8 @@ All REST routes are prefixed with `/api`. Protected routes require the `cipherch
 | `POST` | `/api/conversations/:id/participants` | Admin | `{ userIds: string[] }` | `200 { conversation }`, emits `conversation:updated`; `403` for non-admin |
 | `DELETE` | `/api/conversations/:id/participants/:userId` | Admin or Self | — | `200 { ok, conversation }` (or `{ deleted: true }`), evicts target socket from room, emits `conversation:removed` |
 | `DELETE` | `/api/conversations/:id` | Creator | — | `200 { ok: true, conversationId }`, deletes group & messages, evicts all sockets; `403` for non-creator |
+
+`allowGroupAdds: "contacts_or_dm"` allows group adds only from a saved contact or an existing direct conversation. Removing a user's account also removes that user from other users' saved contacts.
 
 ### Messages & Ghost Mode
 

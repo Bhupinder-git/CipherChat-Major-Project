@@ -16,7 +16,7 @@ Date: 2026-12-05
 | **Input & URL Safety** | Zod schemas on all inputs; `safeHttpUrlSchema` blocks `javascript:`/`data:` avatar & GIF URLs; regex escaping on searches | `server/src/index.ts`, `server/src/routes/account.ts` |
 | **File Upload Defense** | Disk multipart limit (`MAX_UPLOAD_MB`), magic-byte inspection (`storage.ts`), `Content-Disposition: attachment` download support | `server/src/storage.ts`, `server/src/index.ts` |
 | **Ghost Data Protection** | Atomic `findOneAndUpdate` claim/consume, `$unset` payload & `deleteStoredFile` on consume/revoke, excluded from global search & `/api/attachments/:id` | `server/src/index.ts` |
-| **Privacy & Abuse** | User blocking (`blockedUsers`), `allowDirectMessages`, `allowGroupAdds`, `readReceipts`, `onlineStatusVisibility`, `profilePhotoVisibility`, `ReportModel` | `server/src/index.ts`, `server/src/routes/account.ts` |
+| **Privacy & Abuse** | User blocking (`blockedUsers`), saved contacts, `searchVisibility`, `allowDirectMessages`, contact-aware `allowGroupAdds`, `readReceipts`, `onlineStatusVisibility`, `profilePhotoVisibility`, `ReportModel` | `server/src/index.ts`, `server/src/routes/account.ts` |
 
 ## 2. Production Hardening Requirements
 - Set `NODE_ENV=production` and a strong `>=32` character random `JWT_SECRET` (enforced by startup guard in `server/src/config.ts`).

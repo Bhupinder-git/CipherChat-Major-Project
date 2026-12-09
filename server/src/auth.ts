@@ -103,6 +103,7 @@ export const publicUser = (u: any, includeSelf = false) => {
             readReceipts: u.privacy?.readReceipts ?? true,
             allowDirectMessages: u.privacy?.allowDirectMessages ?? "everyone",
             allowGroupAdds: u.privacy?.allowGroupAdds ?? "everyone",
+            searchVisibility: u.privacy?.searchVisibility ?? "everyone",
             notificationPreviews: u.privacy?.notificationPreviews ?? true,
           },
         }

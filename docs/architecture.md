@@ -17,7 +17,7 @@ CipherChat is an npm-workspaces TypeScript monorepo (`shared`, `server`, `client
 
 ## 3. Data Model (MongoDB / Mongoose)
 
-- **`UserModel`**: `username` (unique), `email` (unique, lowercase), `passwordHash`, `avatar` (HTTP/HTTPS URL), `tokenVersion`.
+- **`UserModel`**: `username` (unique), `email` (unique, lowercase), `passwordHash`, `avatar` (HTTP/HTTPS URL), `contacts` (saved user IDs), `privacy.searchVisibility` (`everyone`, `contacts`, or `nobody`), and `tokenVersion`.
 - **`ConversationModel`**: `type` (`"direct" | "group"`), `name`, `description` (persistent group About text), `avatar`, `creatorId` (group owner and initial admin), `adminIds` (additional group admins), `participants`, `participantKey` (sorted `"idA:idB"` for direct chats, `"group:<objectId>"` for groups), `lastMessage`, `pinnedBy`, `archivedBy`. Indexed on `{ participants: 1, updatedAt: -1 }`.
 - **`MessageModel`**: `conversationId`, `senderId`, `kind` (`"text" | "ghost"`), `body`, `requestId` (partial unique index on `(senderId, requestId)` for idempotent retries), `editedAt`, `deletedAt`, `deletedFor`, `deliveredTo`, `readBy`, and private `ghost` subdocument (`ciphertext`, `recipientId`, `expiresAt`, `viewDurationSeconds`, `status`, `claimedAt`, `claimDeadline`, `consumedAt`). Indexed on `{ conversationId: 1, createdAt: 1 }`, `{ conversationId: 1, senderId: 1, readBy: 1 }`, and TTL on `ghost.expiresAt`.
 

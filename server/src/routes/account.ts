@@ -500,6 +500,7 @@ export function createAccountRouter(deps: {
           readReceipts: z.boolean().optional(),
           allowDirectMessages: z.enum(["everyone", "shared_groups"]).optional(),
           allowGroupAdds: z.enum(["everyone", "contacts_or_dm"]).optional(),
+          searchVisibility: z.enum(["everyone", "contacts", "nobody"]).optional(),
           notificationPreviews: z.boolean().optional(),
         })
         .parse(req.body);
@@ -595,6 +596,10 @@ export function createAccountRouter(deps: {
       }
 
       await SessionModel.deleteMany({ userId: req.userId });
+      await UserModel.updateMany(
+        { contacts: new mongoose.Types.ObjectId(req.userId) },
+        { $pull: { contacts: new mongoose.Types.ObjectId(req.userId) } }
+      );
       await UserModel.deleteOne({ _id: req.userId });
       io.in(`user:${req.userId}`).disconnectSockets(true);
       res.clearCookie("cipherchat_token", { path: "/" });

@@ -364,12 +364,74 @@ app.get("/api/users", requireAuth, async (req: AuthedRequest, res, next) => {
     const users = await UserModel.find({
       _id: { $nin: excluded },
       blockedUsers: { $ne: req.userId },
+      $or: [
+        { "privacy.searchVisibility": { $in: ["everyone", null] } },
+        { "privacy.searchVisibility": "contacts", contacts: req.userId },
+      ],
       ...(q ? { username: new RegExp(escapeRegex(q), "i") } : {}),
     })
       .select("username avatar privacy")
       .limit(20)
       .lean();
     res.json({ users: users.map((u) => safeUserWithPresence(u)) });
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.get("/api/contacts", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = await UserModel.findById(req.userId)
+      .select("contacts")
+      .populate("contacts", "username avatar privacy")
+      .lean();
+    const contacts = (user?.contacts ?? []).filter(Boolean).map((contact: any) => safeUserWithPresence(contact));
+    res.json({ contacts });
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.post("/api/contacts/:userId", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const targetUserId = parseObjectId(req.params.userId);
+    if (targetUserId === req.userId) return res.status(400).json({ error: "You cannot add yourself as a contact" });
+    const [target, currentUser] = await Promise.all([
+      UserModel.findById(targetUserId).select("username avatar privacy contacts").lean(),
+      UserModel.findById(req.userId).select("contacts").lean(),
+    ]);
+    if (!target) return res.status(404).json({ error: "User not found" });
+    if (await hasBlockedRelationship(req.userId!, targetUserId)) {
+      return res.status(403).json({ error: "Cannot add contact due to block settings" });
+    }
+
+    const alreadySaved = (currentUser?.contacts ?? []).some((id) => String(id) === targetUserId);
+    const canBeFound =
+      target.privacy?.searchVisibility !== "nobody" &&
+      (target.privacy?.searchVisibility !== "contacts" ||
+        (target.contacts ?? []).some((id) => String(id) === req.userId));
+    if (!alreadySaved && !canBeFound) {
+      return res.status(403).json({ error: "This user only allows contacts to find or save them" });
+    }
+
+    await UserModel.updateOne(
+      { _id: req.userId },
+      { $addToSet: { contacts: new mongoose.Types.ObjectId(targetUserId) } }
+    );
+    res.json({ contact: safeUserWithPresence(target) });
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.delete("/api/contacts/:userId", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const targetUserId = parseObjectId(req.params.userId);
+    await UserModel.updateOne(
+      { _id: req.userId },
+      { $pull: { contacts: new mongoose.Types.ObjectId(targetUserId) } }
+    );
+    res.json({ ok: true, contactId: targetUserId });
   } catch (e) {
     next(e);
   }
@@ -569,7 +631,7 @@ app.get("/api/conversations/:id/call-activities", requireAuth, async (req: Authe
 
 const validateGroupMemberPermissions = async (requesterId: string, candidateIds: string[]) => {
   const candidates = await UserModel.find({ _id: { $in: candidateIds } })
-    .select("blockedUsers privacy")
+    .select("blockedUsers privacy contacts")
     .lean();
   if (candidates.length !== candidateIds.length) {
     throw Object.assign(new Error("One or more group members do not exist"), { status: 400 });
@@ -588,7 +650,8 @@ const validateGroupMemberPermissions = async (requesterId: string, candidateIds:
         type: "direct",
         participants: { $all: [requesterId, cid] },
       });
-      if (!hasDm) {
+      const isSavedContact = (cand.contacts ?? []).some((contactId) => String(contactId) === requesterId);
+      if (!hasDm && !isSavedContact) {
         throw Object.assign(new Error("A selected user restricts group invites to existing contacts"), { status: 403 });
       }
     }

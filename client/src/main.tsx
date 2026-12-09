@@ -20,6 +20,7 @@ import { GroupModal } from "./components/GroupModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { AppLockOverlay } from "./components/AppLockOverlay";
 import { CallHistoryView } from "../../calling-module/client/src/components/CallHistoryView";
+import { ContactsView } from "./components/ContactsView";
 
 function App() {
   const [user, setUser] = useState<PublicUser | null>(null);
@@ -526,8 +527,7 @@ function ChatApp({
     } else if (next === "calls") {
       setMobileOpen(false);
     } else if (next === "contacts") {
-      setMobileOpen(true);
-      setTimeout(() => searchRef.current?.focus(), 60);
+      setMobileOpen(false);
     } else if (next === "groups") {
       setGroupPreselect([]);
       setGroupOpen(true);
@@ -580,7 +580,9 @@ function ChatApp({
         />
 
         <main className="flex flex-col min-w-0 min-h-0 h-full overflow-hidden">
-          {section === "calls" ? (
+          {section === "contacts" ? (
+            <ContactsView onOpenUser={openUser} />
+          ) : section === "calls" ? (
             <div className="flex-1 min-h-0 overflow-y-auto glass-scroll p-space-4 sm:p-space-6">
               <header className="max-w-3xl mx-auto mb-space-4 sm:mb-space-6">
                 <h1 className="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface">Calls</h1>

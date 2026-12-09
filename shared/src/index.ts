@@ -82,6 +82,7 @@ export type PrivacySettings = {
   readReceipts: boolean;
   allowDirectMessages: "everyone" | "shared_groups";
   allowGroupAdds: "everyone" | "contacts_or_dm";
+  searchVisibility: "everyone" | "contacts" | "nobody";
   notificationPreviews: boolean;
 };
 
