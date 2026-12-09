@@ -70,6 +70,11 @@ const groupConversationSchema = z.object({
 });
 const groupCallIdSchema = z.object({ callId: uuidSchema });
 const handRaiseSchema = z.object({ callId: uuidSchema, handRaised: z.boolean() });
+const groupMediaStateSchema = z.object({
+  callId: uuidSchema,
+  micMuted: z.boolean(),
+  cameraEnabled: z.boolean(),
+});
 const groupReactionSchema = z.object({
   callId: uuidSchema,
   reaction: z.enum(["👍", "❤️", "😂", "🎉", "👏"]),
@@ -569,12 +574,15 @@ export function attachCallSignaling(deps: {
       }
     });
 
-    socket.on(SOCKET_EVENTS.GROUP_CALL_LEAVE, async (rawPayload) => {
+    socket.on(SOCKET_EVENTS.GROUP_CALL_LEAVE, async (rawPayload, ack) => {
       try {
         const { callId } = groupCallIdSchema.parse(rawPayload);
         joinedGroupCalls.delete(callId);
         await socket.leave(groupRoom(callId));
-        if (!unregisterGroupSocket(callId, uid, socket.id)) return;
+        if (!unregisterGroupSocket(callId, uid, socket.id)) {
+          ack?.({ ok: true });
+          return;
+        }
         const call = await groupCallService.leave(callId, uid);
         if (call.status === "ENDED") {
           await emitToAuthorizedGroupParticipants(call, SOCKET_EVENTS.GROUP_CALL_ENDED, {
@@ -585,8 +593,9 @@ export function attachCallSignaling(deps: {
         } else {
           await emitToAuthorizedGroupParticipants(call, SOCKET_EVENTS.GROUP_CALL_UPDATED, { call });
         }
-      } catch {
-        // Ignore invalid or stale leave events.
+        ack?.({ ok: true, call });
+      } catch (err) {
+        handleGroupErrorAck(ack, err);
       }
     });
 
@@ -597,6 +606,22 @@ export function attachCallSignaling(deps: {
         await emitToAuthorizedGroupParticipants(call, SOCKET_EVENTS.GROUP_CALL_UPDATED, { call });
       } catch {
         // Ignore invalid hand-raise updates.
+      }
+    });
+
+    socket.on(SOCKET_EVENTS.GROUP_CALL_MEDIA_STATE, async (rawPayload, ack) => {
+      try {
+        const payload = groupMediaStateSchema.parse(rawPayload);
+        const call = await groupCallService.setMediaState(
+          payload.callId,
+          uid,
+          payload.micMuted,
+          payload.cameraEnabled
+        );
+        ack?.({ ok: true, call });
+        await emitToAuthorizedGroupParticipants(call, SOCKET_EVENTS.GROUP_CALL_UPDATED, { call });
+      } catch (err) {
+        handleGroupErrorAck(ack, err);
       }
     });
 

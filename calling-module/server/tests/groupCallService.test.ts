@@ -25,10 +25,12 @@ class MemoryGroupCalls implements GroupCallRepository {
     this.calls.set(call.callId, call);
     return call;
   }
-  async addParticipant(callId: string, participant: GroupCallParticipant) {
+  async addParticipant(callId: string, participant: GroupCallParticipant, callerId: string) {
     const call = this.calls.get(callId);
     if (!call || call.status !== "ACTIVE" || call.participants.length >= 4) return null;
     call.participants.push(participant);
+    if (!call.participantIds.includes(callerId)) call.participantIds.push(callerId);
+    if (!call.participantIds.includes(participant.id)) call.participantIds.push(participant.id);
     return call;
   }
   async removeParticipant(callId: string, userId: string) {
@@ -42,6 +44,14 @@ class MemoryGroupCalls implements GroupCallRepository {
     const participant = call?.participants.find((item) => item.id === userId);
     if (!call || !participant) return null;
     participant.handRaised = handRaised;
+    return call;
+  }
+  async setMediaState(callId: string, userId: string, micMuted: boolean, cameraEnabled: boolean) {
+    const call = this.calls.get(callId);
+    const participant = call?.participants.find((item) => item.id === userId);
+    if (!call || !participant) return null;
+    participant.micMuted = micMuted;
+    participant.cameraEnabled = cameraEnabled;
     return call;
   }
   async addMessage(callId: string, message: GroupCallMessage) {
@@ -94,9 +104,11 @@ describe("GroupCallService", () => {
 
     const joined = await service.join(call.callId, "b");
     expect(joined.participants.map((p) => p.id)).toEqual(["a", "b"]);
+    expect(joined.participantIds).toEqual(["a", "b"]);
     const afterLeave = await service.leave(call.callId, "b");
     expect(afterLeave.status).toBe("ACTIVE");
     expect(afterLeave.participants.map((p) => p.id)).toEqual(["a"]);
+    expect(afterLeave.participantIds).toEqual(["a", "b"]);
     await expect(service.leave(call.callId, "b")).rejects.toBeInstanceOf(GroupCallServiceError);
   });
 
@@ -154,6 +166,19 @@ describe("GroupCallService", () => {
     } finally {
       groups.set("group-one", members);
     }
+  });
+
+  it("persists microphone and camera state for group-call participants", async () => {
+    const { service, repository } = setup();
+    const call = await start(service);
+    await service.join(call.callId, "b");
+    const updated = await service.setMediaState(call.callId, "b", true, false);
+
+    expect(updated.participants.find((participant) => participant.id === "b")).toMatchObject({
+      micMuted: true,
+      cameraEnabled: false,
+    });
+    expect((await repository.findById(call.callId))?.participantIds).toEqual(["a", "b"]);
   });
 
   it("allows the caller to leave without gaining host powers over remaining participants", async () => {

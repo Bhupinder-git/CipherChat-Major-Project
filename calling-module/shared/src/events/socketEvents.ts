@@ -45,6 +45,7 @@ export const SOCKET_EVENTS = {
   GROUP_CALL_JOIN: "group-call:join",
   GROUP_CALL_LEAVE: "group-call:leave",
   GROUP_CALL_HAND_RAISE: "group-call:hand-raise",
+  GROUP_CALL_MEDIA_STATE: "group-call:media-state",
   GROUP_CALL_REACTION: "group-call:reaction",
   GROUP_CALL_MESSAGE: "group-call:message",
   GROUP_CALL_OFFER: "group-call:offer",
@@ -111,8 +112,15 @@ export interface ClientToServerEvents {
     payload: { callId: string },
     ack?: (res: GroupCallAckResponse) => void
   ) => void;
-  [SOCKET_EVENTS.GROUP_CALL_LEAVE]: (payload: { callId: string }) => void;
+  [SOCKET_EVENTS.GROUP_CALL_LEAVE]: (
+    payload: { callId: string },
+    ack?: (res: GroupCallAckResponse) => void
+  ) => void;
   [SOCKET_EVENTS.GROUP_CALL_HAND_RAISE]: (payload: { callId: string; handRaised: boolean }) => void;
+  [SOCKET_EVENTS.GROUP_CALL_MEDIA_STATE]: (
+    payload: { callId: string; micMuted: boolean; cameraEnabled: boolean },
+    ack?: (res: GroupCallAckResponse) => void
+  ) => void;
   [SOCKET_EVENTS.GROUP_CALL_REACTION]: (payload: { callId: string; reaction: GroupCallReaction }) => void;
   [SOCKET_EVENTS.GROUP_CALL_MESSAGE]: (
     payload: { callId: string; text: string },

@@ -7,6 +7,8 @@ const participantSchema = new Schema(
     displayName: { type: String, required: true },
     avatarUrl: String,
     handRaised: { type: Boolean, default: false },
+    micMuted: { type: Boolean, default: false },
+    cameraEnabled: { type: Boolean, default: false },
   },
   { _id: false }
 );
@@ -30,6 +32,7 @@ const groupCallSchema = new Schema(
     callType: { type: String, enum: ["AUDIO", "VIDEO"], required: true },
     status: { type: String, enum: ["ACTIVE", "ENDED"], default: "ACTIVE", index: true },
     participants: { type: [participantSchema], default: [] },
+    participantIds: { type: [String], default: [] },
     messages: { type: [messageSchema], default: [] },
     createdAt: { type: Date, required: true },
     endedAt: Date,
@@ -49,12 +52,18 @@ type GroupCallDoc = {
   callType: CallType;
   status: "ACTIVE" | "ENDED";
   participants: GroupCallParticipant[];
+  participantIds?: string[];
   messages: GroupCallMessage[];
   createdAt: Date;
   endedAt?: Date;
 };
 
 export function toGroupCallRecord(doc: any): GroupCallRecord {
+  const participantIds = Array.isArray(doc.participantIds)
+    ? doc.participantIds.map((id: unknown) => String(id))
+    : [doc.callerId, ...(doc.participants ?? []).map((p: any) => p.id)]
+        .map((id: unknown) => String(id));
+
   return {
     callId: doc.callId,
     conversationId: doc.conversationId,
@@ -66,7 +75,10 @@ export function toGroupCallRecord(doc: any): GroupCallRecord {
       displayName: p.displayName,
       ...(p.avatarUrl ? { avatarUrl: p.avatarUrl } : {}),
       handRaised: Boolean(p.handRaised),
+      ...(typeof p.micMuted === "boolean" ? { micMuted: p.micMuted } : {}),
+      ...(typeof p.cameraEnabled === "boolean" ? { cameraEnabled: p.cameraEnabled } : {}),
     })),
+    participantIds: [...new Set<string>(participantIds)],
     messages: (doc.messages ?? []).map((m: any) => ({
       id: m.id,
       senderId: m.senderId,

@@ -196,6 +196,7 @@ export function ChatPane({
       };
     }
     if (
+      !isGroup &&
       callState !== "IDLE" &&
       !["REJECTED", "BUSY", "MISSED", "CANCELLED", "ENDED", "FAILED"].includes(callState)
     ) {
@@ -217,7 +218,7 @@ export function ChatPane({
     return () => {
       active = false;
     };
-  }, [conversation.id, isGroup, callState]);
+  }, [conversation.id, isGroup, callState, groupCall.call?.callId]);
 
   useEffect(() => {
     if (isGroup) void groupCallManager.findActive(conversation.id);
@@ -651,7 +652,7 @@ export function ChatPane({
       createdAt: message.createdAt,
       message,
     })),
-    ...(!chatSearchQuery.trim() && !isGroup
+    ...(!chatSearchQuery.trim()
       ? callActivities.map((activity) => ({
           type: "call" as const,
           id: activity.id,
@@ -982,7 +983,7 @@ export function ChatPane({
                   {item.type === "call" ? (
                     <CallActivityCard
                       activity={item.activity}
-                      onCallback={() => {
+                      onCallback={!item.activity.isGroup ? () => {
                         const recipient = {
                           id: other.id,
                           displayName: other.username,
@@ -990,7 +991,7 @@ export function ChatPane({
                         };
                         if (item.activity.callType === "VIDEO") void startVideoCall(recipient);
                         else void startAudioCall(recipient);
-                      }}
+                      } : undefined}
                     />
                   ) : (() => {
                       const message = item.message;

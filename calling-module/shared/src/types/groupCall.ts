@@ -2,6 +2,8 @@ import type { CallParticipantProfile, CallType } from "./call.js";
 
 export interface GroupCallParticipant extends CallParticipantProfile {
   handRaised: boolean;
+  micMuted?: boolean;
+  cameraEnabled?: boolean;
 }
 
 export interface GroupCallMessage {
@@ -19,6 +21,7 @@ export interface GroupCallRecord {
   callType: CallType;
   status: "ACTIVE" | "ENDED";
   participants: GroupCallParticipant[];
+  participantIds: string[];
   messages: GroupCallMessage[];
   createdAt: string;
   endedAt?: string;

@@ -7,7 +7,7 @@ import { app, httpServer } from "../src/index.js";
 import { AttachmentModel, ConversationModel, MessageModel, ReportModel, SessionModel, UserModel } from "../src/models.js";
 import { generateTotpCode } from "../src/security.js";
 import { deleteStoredFile } from "../src/storage.js";
-import { CallModel } from "@cipherchat-calling/server/integration";
+import { CallModel, GroupCallModel } from "@cipherchat-calling/server/integration";
 
 const TEST_MONGO_URI = process.env.TEST_MONGODB_URI ?? "mongodb://127.0.0.1:27017/cipherchat_test";
 
@@ -42,7 +42,12 @@ const waitForEvent = <T = any>(socket: Socket, event: string, timeoutMs = 4000) 
 describe("CipherChat full-stack backend & Socket.IO integration", () => {
   beforeAll(async () => {
     await mongoose.connect(TEST_MONGO_URI);
-    await Promise.all([UserModel.createIndexes(), ConversationModel.createIndexes(), MessageModel.createIndexes()]);
+    await Promise.all([
+      UserModel.createIndexes(),
+      ConversationModel.createIndexes(),
+      MessageModel.createIndexes(),
+      GroupCallModel.createIndexes(),
+    ]);
     await new Promise<void>((resolve) => {
       httpServer.listen(0, "127.0.0.1", () => {
         const addr = httpServer.address();
@@ -66,60 +71,123 @@ describe("CipherChat full-stack backend & Socket.IO integration", () => {
       reconnection: false,
     });
 
-    it("returns persisted call activity only to members of the matching direct conversation", async () => {
-      const suffix = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-      const a = await registerAgent(suffix, "callsA");
-      const b = await registerAgent(suffix, "callsB");
-      const c = await registerAgent(suffix, "callsC");
-      const directAB = await a.agent.post("/api/conversations/direct").send({ userId: b.user.id });
-      const directAC = await a.agent.post("/api/conversations/direct").send({ userId: c.user.id });
-      expect(directAB.status).toBe(200);
-      expect(directAC.status).toBe(200);
-
-      await CallModel.create([
-        {
-          callId: crypto.randomUUID(),
-          callerId: a.user.id,
-          receiverId: b.user.id,
-          callType: "AUDIO",
-          status: "MISSED",
-          startedAt: new Date(),
-          endedAt: new Date(),
-          duration: 0,
-          endReason: "timeout",
-        },
-        {
-          callId: crypto.randomUUID(),
-          callerId: a.user.id,
-          receiverId: c.user.id,
-          callType: "VIDEO",
-          status: "ENDED",
-          startedAt: new Date(),
-          endedAt: new Date(),
-          duration: 45,
-          endReason: "completed",
-        },
-      ]);
-
-      const visibleToA = await a.agent.get(`/api/conversations/${directAB.body.conversation.id}/call-activities`);
-      expect(visibleToA.status).toBe(200);
-      expect(visibleToA.body.activities).toHaveLength(1);
-      expect(visibleToA.body.activities[0]).toMatchObject({
-        callType: "AUDIO",
-        outcome: "missed",
-        direction: "outgoing",
-        duration: 0,
-      });
-
-      const visibleToB = await b.agent.get(`/api/conversations/${directAB.body.conversation.id}/call-activities`);
-      expect(visibleToB.body.activities[0].direction).toBe("incoming");
-      expect((await c.agent.get(`/api/conversations/${directAB.body.conversation.id}/call-activities`)).status).toBe(403);
-    });
     try {
       await expect(waitForEvent(socket, "connect_error", 2000)).resolves.toBeDefined();
     } finally {
       socket.close();
     }
+  });
+
+  it("returns persisted call activity only to members of the matching direct conversation", async () => {
+    const suffix = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const a = await registerAgent(suffix, "callsA");
+    const b = await registerAgent(suffix, "callsB");
+    const c = await registerAgent(suffix, "callsC");
+    const directAB = await a.agent.post("/api/conversations/direct").send({ userId: b.user.id });
+    const directAC = await a.agent.post("/api/conversations/direct").send({ userId: c.user.id });
+    expect(directAB.status).toBe(200);
+    expect(directAC.status).toBe(200);
+
+    await CallModel.create([
+      {
+        callId: crypto.randomUUID(),
+        callerId: a.user.id,
+        receiverId: b.user.id,
+        callType: "AUDIO",
+        status: "MISSED",
+        startedAt: new Date(),
+        endedAt: new Date(),
+        duration: 0,
+        endReason: "timeout",
+      },
+      {
+        callId: crypto.randomUUID(),
+        callerId: a.user.id,
+        receiverId: c.user.id,
+        callType: "VIDEO",
+        status: "ENDED",
+        startedAt: new Date(),
+        endedAt: new Date(),
+        duration: 45,
+        endReason: "completed",
+      },
+    ]);
+
+    const visibleToA = await a.agent.get(`/api/conversations/${directAB.body.conversation.id}/call-activities`);
+    expect(visibleToA.status).toBe(200);
+    expect(visibleToA.body.activities).toHaveLength(1);
+    expect(visibleToA.body.activities[0]).toMatchObject({
+      callType: "AUDIO",
+      outcome: "missed",
+      direction: "outgoing",
+      duration: 0,
+    });
+
+    const visibleToB = await b.agent.get(`/api/conversations/${directAB.body.conversation.id}/call-activities`);
+    expect(visibleToB.body.activities[0].direction).toBe("incoming");
+    expect((await c.agent.get(`/api/conversations/${directAB.body.conversation.id}/call-activities`)).status).toBe(403);
+  });
+
+  it("returns ended group calls in group conversation activity history", async () => {
+    const suffix = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const a = await registerAgent(suffix, "groupCallsA");
+    const b = await registerAgent(suffix, "groupCallsB");
+    const c = await registerAgent(suffix, "groupCallsC");
+    const outsider = await registerAgent(suffix, "groupCallsOut");
+    const group = await a.agent.post("/api/conversations/group").send({
+      name: "Group call history",
+      memberIds: [b.user.id, c.user.id],
+    });
+    expect(group.status).toBe(201);
+
+    const createdAt = new Date(Date.now() - 90_000);
+    const endedAt = new Date(createdAt.getTime() + 75_000);
+    const callId = crypto.randomUUID();
+    await GroupCallModel.create({
+      callId,
+      conversationId: group.body.conversation.id,
+      callerId: a.user.id,
+      callType: "VIDEO",
+      status: "ENDED",
+      participants: [],
+      participantIds: [a.user.id, b.user.id, c.user.id],
+      messages: [],
+      createdAt,
+      endedAt,
+    });
+
+    const response = await a.agent.get(`/api/conversations/${group.body.conversation.id}/call-activities`);
+    expect(response.status).toBe(200);
+    expect(response.body.activities).toEqual([
+      expect.objectContaining({
+        id: callId,
+        callId,
+        callType: "VIDEO",
+        outcome: "completed",
+        direction: "outgoing",
+        duration: 75,
+        isGroup: true,
+        participantCount: 3,
+      }),
+    ]);
+    expect((await b.agent.get(`/api/conversations/${group.body.conversation.id}/call-activities`)).body.activities[0].direction).toBe("incoming");
+    expect((await outsider.agent.get(`/api/conversations/${group.body.conversation.id}/call-activities`)).status).toBe(403);
+
+    const historyForA = await a.agent.get("/api/calls/history?limit=10");
+    const historyForB = await b.agent.get("/api/calls/history?limit=10");
+    expect(historyForA.body.calls).toEqual([
+      expect.objectContaining({
+        callId,
+        isGroup: true,
+        conversationId: group.body.conversation.id,
+        callType: "VIDEO",
+        status: "ENDED",
+        duration: 75,
+        participantCount: 3,
+      }),
+    ]);
+    expect(historyForB.body.calls[0].callId).toBe(callId);
+    expect((await outsider.agent.get("/api/calls/history?limit=10")).body.calls).toHaveLength(0);
   });
 
   afterAll(async () => {
@@ -130,6 +198,7 @@ describe("CipherChat full-stack backend & Socket.IO integration", () => {
       const convos = await ConversationModel.find({ participants: { $in: createdUserIds } }).select("_id").lean();
       const convoIds = convos.map((c) => c._id);
       if (convoIds.length) {
+        await GroupCallModel.deleteMany({ conversationId: { $in: convoIds.map(String) } });
         const atts = await AttachmentModel.find({ conversationId: { $in: convoIds } }).lean();
         for (const att of atts) await deleteStoredFile(att.storageName);
         await AttachmentModel.deleteMany({ conversationId: { $in: convoIds } });

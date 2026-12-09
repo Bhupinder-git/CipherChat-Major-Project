@@ -3,12 +3,15 @@ import {
   canTransitionCallState,
   isTerminalCallState,
   type CallEndReason,
+  type CallHistoryRecord,
   type CallParticipantProfile,
   type CallRecord,
   type CallStatus,
   type CallType,
 } from "@cipherchat-calling/shared";
 import { CallModel, type CallDoc } from "../models/Call.js";
+import { GroupCallModel } from "../models/GroupCall.js";
+import { toGroupCallHistoryRecord } from "./callHistory.js";
 import type { CallingAuthAdapter } from "../types/auth.js";
 
 const ACTIVE_STATUSES: CallStatus[] = [
@@ -552,7 +555,7 @@ export class CallService {
     limit: number;
     callType?: CallType;
     status?: CallStatus;
-  }): Promise<{ calls: CallRecord[]; page: number; limit: number; total: number; hasMore: boolean }> {
+  }): Promise<{ calls: CallHistoryRecord[]; page: number; limit: number; total: number; hasMore: boolean }> {
     const { userId, page, limit, callType, status } = params;
     const filter: Record<string, unknown> = {
       $or: [{ callerId: userId }, { receiverId: userId }],
@@ -561,17 +564,34 @@ export class CallService {
     if (status) filter.status = status;
 
     const skip = (page - 1) * limit;
-    const [docs, total] = await Promise.all([
-      CallModel.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+    const includeGroupCalls = !status || status === "ENDED";
+    const groupFilter: Record<string, unknown> = {
+      status: "ENDED",
+      $or: [{ callerId: userId }, { participantIds: userId }],
+    };
+    if (callType) groupFilter.callType = callType;
+
+    const [docs, directTotal, groupDocs, groupTotal] = await Promise.all([
+      CallModel.find(filter).sort({ createdAt: -1 }).limit(skip + limit).lean(),
       CallModel.countDocuments(filter),
+      includeGroupCalls
+        ? GroupCallModel.find(groupFilter).sort({ createdAt: -1 }).limit(skip + limit).lean()
+        : Promise.resolve([]),
+      includeGroupCalls ? GroupCallModel.countDocuments(groupFilter) : Promise.resolve(0),
     ]);
+    const combined = [
+      ...docs.map((doc) => this.toCallRecord(doc)),
+      ...groupDocs.map(toGroupCallHistoryRecord),
+    ].sort((a, b) => b.startedAt.localeCompare(a.startedAt) || a.callId.localeCompare(b.callId));
+    const calls = combined.slice(skip, skip + limit);
+    const total = directTotal + groupTotal;
 
     return {
-      calls: docs.map((d) => this.toCallRecord(d)),
+      calls,
       page,
       limit,
       total,
-      hasMore: skip + docs.length < total,
+      hasMore: skip + calls.length < total,
     };
   }
 

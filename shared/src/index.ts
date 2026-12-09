@@ -18,6 +18,8 @@ export type CallActivityDto = {
   direction: "incoming" | "outgoing";
   duration: number;
   createdAt: string;
+  isGroup?: boolean;
+  participantCount?: number;
 };
 
 export type AttachmentCategory = "image" | "video" | "document" | "audio";

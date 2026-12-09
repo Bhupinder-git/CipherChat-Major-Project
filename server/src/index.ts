@@ -13,6 +13,7 @@ import {
   callingEnv,
   CallModel,
   CallService,
+  GroupCallModel,
   GroupCallService,
   createCallRoutes,
 } from "@cipherchat-calling/server/integration";
@@ -20,6 +21,7 @@ import { config } from "./config.js";
 import { AttachmentModel, ConversationModel, MessageModel, ReportModel, SessionModel, UserModel } from "./models.js";
 import { publicUser, requireAuth, verifySessionToken, type AuthedRequest } from "./auth.js";
 import { cipherChatCallingAuthAdapter } from "./callingAdapter.js";
+import { toGroupCallActivity } from "./callActivities.js";
 import { copyStoredFile, deleteStoredFile, openUploadStream, parseMultipartFiles, saveValidatedFile } from "./storage.js";
 import { fetchGifs, isAllowedGifUrl } from "./gifs.js";
 import { findStickerById, STICKER_PACKS } from "./stickers.js";
@@ -502,8 +504,22 @@ app.get("/api/conversations/:id/call-activities", requireAuth, async (req: Authe
     if (!conversation || !isMember(conversation, req.userId!)) {
       return res.status(403).json({ error: "Not a conversation member" });
     }
+
+    if (conversation.type === "group") {
+      const calls = await GroupCallModel.find({
+        conversationId,
+        status: "ENDED",
+      })
+        .select("callId callerId callType participantIds participants createdAt endedAt")
+        .sort({ createdAt: 1 })
+        .lean();
+
+      const activities = calls.map((call) => toGroupCallActivity(call, req.userId!));
+
+      return res.json({ activities });
+    }
     if (conversation.type !== "direct" || conversation.participants.length !== 2) {
-      return res.status(400).json({ error: "Call activity is only available in direct conversations" });
+      return res.status(400).json({ error: "Invalid direct conversation" });
     }
 
     const participantIds = conversation.participants.map((participant) => String(participant));
