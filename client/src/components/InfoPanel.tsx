@@ -52,7 +52,10 @@ export function InfoPanel({
   onClearMessages: () => void;
 }) {
   const isGroup = conversation.type === "group";
-  const isAdmin = isGroup && conversation.creatorId === currentUser.id;
+  const isOwner = isGroup && conversation.creatorId === currentUser.id;
+  const isAdmin =
+    isGroup &&
+    (conversation.creatorId === currentUser.id || Boolean(conversation.adminIds?.includes(currentUser.id)));
   const displayName = isGroup
     ? conversation.name ?? "Group Chat"
     : conversation.participant.username;
@@ -173,6 +176,19 @@ export function InfoPanel({
     } finally {
       setBusy(false);
       setConfirmAction(null);
+    }
+  };
+
+  const handleToggleMemberAdmin = async (memberId: string, makeAdmin: boolean) => {
+    setBusy(true);
+    try {
+      await api.put(`/conversations/${conversation.id}/admins/${memberId}`, { isAdmin: makeAdmin });
+      toast.success(makeAdmin ? "Group admin added" : "Group admin removed");
+      await onConversationUpdated();
+    } catch (err) {
+      toast.error(apiError(err));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -383,9 +399,10 @@ export function InfoPanel({
                   ? "Active now"
                   : "Offline"}
               </p>
-              {isGroup && conversation.description && (
+              {isGroup && (
                 <p className="text-caption-sm text-light-text-secondary dark:text-dark-text-secondary mt-space-1 break-words">
-                  {conversation.description}
+                  <span className="font-semibold">About</span>
+                  {conversation.description ? ` · ${conversation.description}` : " · No group description yet"}
                 </p>
               )}
             </div>
@@ -420,8 +437,8 @@ export function InfoPanel({
                 maxLength={300}
                 value={groupDescription}
                 onChange={(e) => setGroupDescription(e.target.value)}
-                aria-label="Group description"
-                placeholder="Group description (optional)"
+                aria-label="Group description (About)"
+                placeholder="Group description / About (optional)"
                 className="ui-input-sm resize-none"
               />
               <label className="flex items-center gap-space-2 text-caption-sm text-light-text-secondary dark:text-dark-text-secondary cursor-pointer py-space-1">
@@ -465,10 +482,12 @@ export function InfoPanel({
                       member.id === currentUser.id ||
                       onlineUserIds.has(member.id) ||
                       Boolean(member.online);
+                    const memberIsAdmin =
+                      member.id === conversation.creatorId || Boolean(conversation.adminIds?.includes(member.id));
                     return (
                       <div
                         key={member.id}
-                        className="flex items-center gap-space-2.5 px-space-3 py-space-2 rounded-input bg-black/5 dark:bg-white/5"
+                        className="flex items-center gap-space-2.5 px-space-3 py-space-2 rounded-input bg-black/5 dark:bg-white/5 min-w-0"
                       >
                         <Avatar
                           name={member.username}
@@ -476,16 +495,31 @@ export function InfoPanel({
                           size="xs"
                           presence={memberOnline}
                         />
-                        <span className="text-caption-sm font-medium text-light-on-surface dark:text-dark-on-surface truncate flex-1">
+                        <span className="text-caption-sm font-medium text-light-on-surface dark:text-dark-on-surface truncate flex-1 min-w-0">
                           {member.username}
                           {member.id === currentUser.id ? " (You)" : ""}
                         </span>
-                        {member.id === conversation.creatorId ? (
+                        {memberIsAdmin ? (
                           <span className="text-[11px] px-space-2 py-space-0.5 rounded-pill bg-light-primary/15 dark:bg-dark-primary/20 text-light-primary dark:text-dark-primary font-semibold shrink-0">
-                            Admin
+                            {member.id === conversation.creatorId ? "Owner" : "Admin"}
                           </span>
                         ) : (
-                          isAdmin && (
+                          <span className="text-[11px] px-space-2 py-space-0.5 rounded-pill bg-black/5 dark:bg-white/10 text-light-text-tertiary dark:text-dark-text-tertiary font-medium shrink-0">
+                            Member
+                          </span>
+                        )}
+                        {isAdmin && member.id !== currentUser.id && member.id !== conversation.creatorId && (
+                          <>
+                            <button
+                              type="button"
+                              aria-label={memberIsAdmin ? `Remove ${member.username} as admin` : `Make ${member.username} admin`}
+                              title={memberIsAdmin ? "Remove admin role" : "Make group admin"}
+                              disabled={busy}
+                              onClick={() => void handleToggleMemberAdmin(member.id, !memberIsAdmin)}
+                              className="ui-icon-btn-sm text-light-primary dark:text-dark-primary hover:bg-light-primary/10 dark:hover:bg-white/10"
+                            >
+                              <Shield className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
                             <button
                               type="button"
                               aria-label={`Remove ${member.username}`}
@@ -496,7 +530,7 @@ export function InfoPanel({
                             >
                               <UserMinus className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
-                          )
+                          </>
                         )}
                       </div>
                     );
@@ -800,7 +834,7 @@ export function InfoPanel({
                 <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Leave group</span>
               </button>
-              {isAdmin && (
+              {isOwner && (
                 <button
                   type="button"
                   aria-label="Delete group"

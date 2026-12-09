@@ -123,6 +123,7 @@ export type ConversationSummary = {
   participant: PublicUser;
   participants?: PublicUser[];
   creatorId?: string;
+  adminIds?: string[];
   lastMessage?: MessageDto;
   unreadCount?: number;
   pinned?: boolean;

@@ -370,11 +370,14 @@ describe("CipherChat full-stack backend & Socket.IO integration", () => {
     // Create group with A (admin), B, C
     const created = await a.agent.post("/api/conversations/group").send({
       name: "Core Team",
+      description: "Core team about text",
       memberIds: [b.user.id, c.user.id],
     });
     expect(created.status).toBe(201);
     const groupId = created.body.conversation.id;
     expect(created.body.conversation.creatorId).toBe(a.user.id);
+    expect(created.body.conversation.description).toBe("Core team about text");
+    expect(created.body.conversation.adminIds).toContain(a.user.id);
 
     // Group messaging by A and B
     const gm1 = await a.agent.post(`/api/conversations/${groupId}/messages`).send({ text: "Hello team" });
@@ -390,6 +393,20 @@ describe("CipherChat full-stack backend & Socket.IO integration", () => {
     expect((await b.agent.post(`/api/conversations/${groupId}/participants`).send({ userIds: [d.user.id] })).status).toBe(403);
     expect((await b.agent.delete(`/api/conversations/${groupId}/participants/${c.user.id}`)).status).toBe(403);
     expect((await b.agent.delete(`/api/conversations/${groupId}`)).status).toBe(403);
+
+    // Admin A promotes B; B can manage the group until A revokes the role.
+    expect((await a.agent.put(`/api/conversations/${groupId}/admins/${d.user.id}`).send({ isAdmin: true })).status).toBe(404);
+    const promotedB = await a.agent.put(`/api/conversations/${groupId}/admins/${b.user.id}`).send({ isAdmin: true });
+    expect(promotedB.status).toBe(200);
+    expect(promotedB.body.conversation.adminIds).toContain(b.user.id);
+    const bUpdatesAbout = await b.agent
+      .patch(`/api/conversations/${groupId}/group`)
+      .send({ description: "Updated group About" });
+    expect(bUpdatesAbout.status).toBe(200);
+    expect(bUpdatesAbout.body.conversation.description).toBe("Updated group About");
+    expect((await a.agent.put(`/api/conversations/${groupId}/admins/${a.user.id}`).send({ isAdmin: false })).status).toBe(400);
+    expect((await a.agent.put(`/api/conversations/${groupId}/admins/${b.user.id}`).send({ isAdmin: false })).status).toBe(200);
+    expect((await b.agent.patch(`/api/conversations/${groupId}/group`).send({ name: "No longer admin" })).status).toBe(403);
 
     // Admin renames group, adds D, removes C
     const renamed = await a.agent.patch(`/api/conversations/${groupId}/group`).send({ name: "Renamed Team" });

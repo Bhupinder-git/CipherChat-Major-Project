@@ -554,7 +554,8 @@ export function ChatPane({
     }
   };
 
-  const canPinMessages = !isGroup || conversation.creatorId === user.id;
+  const canPinMessages =
+    !isGroup || conversation.creatorId === user.id || Boolean(conversation.adminIds?.includes(user.id));
 
   const toggleMessagePin = async (messageId: string, currentlyPinned: boolean) => {
     try {

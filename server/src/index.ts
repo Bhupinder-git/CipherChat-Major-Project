@@ -91,6 +91,12 @@ const parseObjectId = (value: unknown) => {
 };
 const isMember = (conversation: any, id: string) =>
   Boolean(conversation?.participants?.some((p: any) => String(p._id ?? p) === id));
+const isGroupAdmin = (conversation: any, id: string) =>
+  conversation?.type === "group" &&
+  (String(conversation.creatorId) === id ||
+    (conversation.adminIds ?? []).some((adminId: any) => String(adminId) === id));
+const getGroupAdminIds = (conversation: any): string[] =>
+  [...new Set([conversation?.creatorId, ...(conversation?.adminIds ?? [])].filter(Boolean).map(String))];
 
 const safeUserWithPresence = (u: any, includeSelf = false) => {
   const hideOnline = !includeSelf && u?.privacy?.onlineStatusVisibility === "nobody";
@@ -305,7 +311,7 @@ const formatConversationSummary = async (c: any, currentUserId: string) => {
     deletedAt: { $exists: false },
   });
 
-  const isAdmin = c.type === "group" && String(c.creatorId) === currentUserId;
+  const isAdmin = isGroupAdmin(c, currentUserId);
   let pendingJoinRequests: any[] | undefined;
   if (isAdmin && Array.isArray(c.pendingJoinRequests) && c.pendingJoinRequests.length > 0) {
     const pendingDocs = await UserModel.find({ _id: { $in: c.pendingJoinRequests } })
@@ -321,6 +327,7 @@ const formatConversationSummary = async (c: any, currentUserId: string) => {
     description: c.description,
     avatar: c.avatar,
     creatorId: c.creatorId ? String(c.creatorId) : undefined,
+    adminIds: c.type === "group" ? getGroupAdminIds(c) : undefined,
     participants,
     participant,
     lastMessage: lastMsg ? safeMessage(lastMsg, undefined, undefined, currentUserId) : undefined,
@@ -650,8 +657,8 @@ app.patch("/api/conversations/:id/group", requireAuth, async (req: AuthedRequest
     const c = await ConversationModel.findById(conversationId);
     if (!c || !isMember(c, req.userId!)) return res.status(403).json({ error: "Not a conversation member" });
     if (c.type !== "group") return res.status(400).json({ error: "Not a group conversation" });
-    if (String(c.creatorId) !== req.userId) {
-      return res.status(403).json({ error: "Only the group admin can update group settings" });
+    if (!isGroupAdmin(c, req.userId!)) {
+      return res.status(403).json({ error: "Only a group admin can update group settings" });
     }
 
     if (data.name !== undefined) c.name = data.name;
@@ -673,6 +680,41 @@ app.patch("/api/conversations/:id/group", requireAuth, async (req: AuthedRequest
   }
 });
 
+app.put("/api/conversations/:id/admins/:userId", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const conversationId = parseObjectId(req.params.id);
+    const targetUserId = parseObjectId(req.params.userId);
+    const { isAdmin } = z.object({ isAdmin: z.boolean() }).parse(req.body);
+
+    const c = await ConversationModel.findById(conversationId);
+    if (!c || !isMember(c, req.userId!)) return res.status(403).json({ error: "Not a conversation member" });
+    if (c.type !== "group") return res.status(400).json({ error: "Not a group conversation" });
+    if (!isGroupAdmin(c, req.userId!)) {
+      return res.status(403).json({ error: "Only a group admin can manage admins" });
+    }
+    if (!isMember(c, targetUserId)) return res.status(404).json({ error: "User is not a group member" });
+    if (!isAdmin && targetUserId === String(c.creatorId)) {
+      return res.status(400).json({ error: "The group creator must remain an admin" });
+    }
+
+    const adminIds = (c.adminIds ?? []).filter((id) => String(id) !== targetUserId);
+    if (isAdmin && targetUserId !== String(c.creatorId)) {
+      adminIds.push(new mongoose.Types.ObjectId(targetUserId));
+    }
+    c.adminIds = adminIds;
+    await c.save();
+
+    const populated = await ConversationModel.findById(c._id)
+      .populate("participants", "username avatar privacy")
+      .populate("lastMessage");
+    const summary = await formatConversationSummary(populated, req.userId!);
+    emitToConversation(c, "conversation:updated", { conversationId: String(c._id) });
+    res.json({ conversation: summary });
+  } catch (e) {
+    next(e);
+  }
+});
+
 app.post("/api/conversations/:id/invite", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const conversationId = parseObjectId(req.params.id);
@@ -681,8 +723,8 @@ app.post("/api/conversations/:id/invite", requireAuth, async (req: AuthedRequest
     const c = await ConversationModel.findById(conversationId);
     if (!c || !isMember(c, req.userId!)) return res.status(403).json({ error: "Not a conversation member" });
     if (c.type !== "group") return res.status(400).json({ error: "Invites are only available for groups" });
-    if (String(c.creatorId) !== req.userId) {
-      return res.status(403).json({ error: "Only the group admin can generate invite links" });
+    if (!isGroupAdmin(c, req.userId!)) {
+      return res.status(403).json({ error: "Only a group admin can generate invite links" });
     }
 
     c.inviteCode = generateOpaqueToken(12);
@@ -702,8 +744,8 @@ app.delete("/api/conversations/:id/invite", requireAuth, async (req: AuthedReque
     const c = await ConversationModel.findById(conversationId);
     if (!c || !isMember(c, req.userId!)) return res.status(403).json({ error: "Not a conversation member" });
     if (c.type !== "group") return res.status(400).json({ error: "Not a group conversation" });
-    if (String(c.creatorId) !== req.userId) {
-      return res.status(403).json({ error: "Only the group admin can revoke invite links" });
+    if (!isGroupAdmin(c, req.userId!)) {
+      return res.status(403).json({ error: "Only a group admin can revoke invite links" });
     }
 
     c.inviteCode = undefined;
@@ -738,7 +780,9 @@ app.post("/api/conversations/join/:inviteCode", requireAuth, async (req: AuthedR
         { _id: c._id },
         { $addToSet: { pendingJoinRequests: new mongoose.Types.ObjectId(req.userId!) } }
       );
-      io.to(`user:${String(c.creatorId)}`).emit("conversation:updated", { conversationId: String(c._id) });
+      for (const adminId of getGroupAdminIds(c)) {
+        io.to(`user:${adminId}`).emit("conversation:updated", { conversationId: String(c._id) });
+      }
       return res.json({ joined: false, pendingApproval: true, conversationId: String(c._id) });
     }
 
@@ -761,8 +805,8 @@ app.post("/api/conversations/:id/requests/:userId", requireAuth, async (req: Aut
     const { approve } = z.object({ approve: z.boolean() }).parse(req.body);
 
     const c = await ConversationModel.findById(conversationId);
-    if (!c || c.type !== "group" || String(c.creatorId) !== req.userId) {
-      return res.status(403).json({ error: "Only the group admin can review join requests" });
+    if (!c || c.type !== "group" || !isGroupAdmin(c, req.userId!)) {
+      return res.status(403).json({ error: "Only a group admin can review join requests" });
     }
 
     c.pendingJoinRequests = c.pendingJoinRequests.filter((id) => String(id) !== targetUserId);
@@ -789,8 +833,8 @@ app.post("/api/conversations/:id/participants", requireAuth, async (req: AuthedR
     const c = await ConversationModel.findById(conversationId);
     if (!c || !isMember(c, req.userId!)) return res.status(403).json({ error: "Not a conversation member" });
     if (c.type !== "group") return res.status(400).json({ error: "Cannot add participants to a direct chat" });
-    if (String(c.creatorId) !== req.userId) {
-      return res.status(403).json({ error: "Only the group admin can add participants" });
+    if (!isGroupAdmin(c, req.userId!)) {
+      return res.status(403).json({ error: "Only a group admin can add participants" });
     }
 
     const existing = new Set(c.participants.map((p) => String(p)));
@@ -827,14 +871,15 @@ app.delete("/api/conversations/:id/participants/:userId", requireAuth, async (re
     if (!isMember(c, targetUserId)) return res.status(404).json({ error: "User is not a group member" });
 
     const isSelfLeave = targetUserId === req.userId;
-    const isAdmin = String(c.creatorId) === req.userId;
+    const isAdmin = isGroupAdmin(c, req.userId!);
     if (!isSelfLeave && !isAdmin) {
-      return res.status(403).json({ error: "Only the group admin can remove members" });
+      return res.status(403).json({ error: "Only a group admin can remove members" });
     }
     if (!isSelfLeave && targetUserId === String(c.creatorId)) {
       return res.status(400).json({ error: "Cannot remove the group creator" });
     }
 
+    const previousAdmins = (c.adminIds ?? []).filter((id) => String(id) !== targetUserId);
     c.participants = c.participants.filter((p) => String(p) !== targetUserId);
     io.in(`user:${targetUserId}`).socketsLeave(`conversation:${conversationId}`);
     io.to(`user:${targetUserId}`).emit("conversation:removed", { conversationId });
@@ -848,7 +893,14 @@ app.delete("/api/conversations/:id/participants/:userId", requireAuth, async (re
       return res.json({ deleted: true, conversationId });
     }
 
-    if (String(c.creatorId) === targetUserId) c.creatorId = c.participants[0];
+    if (String(c.creatorId) === targetUserId) {
+      const remainingIds = c.participants.map(String);
+      const nextCreatorId = previousAdmins.map(String).find((id) => remainingIds.includes(id)) ?? remainingIds[0];
+      c.creatorId = new mongoose.Types.ObjectId(nextCreatorId);
+      c.adminIds = previousAdmins.filter((id) => String(id) !== nextCreatorId);
+    } else {
+      c.adminIds = previousAdmins;
+    }
     await c.save();
 
     emitToConversation(c, "conversation:updated", { conversationId });
@@ -871,7 +923,7 @@ app.delete("/api/conversations/:id", requireAuth, async (req: AuthedRequest, res
       return res.status(400).json({ error: "Direct conversations cannot be deleted globally; use clear or archive" });
     }
     if (String(c.creatorId) !== req.userId) {
-      return res.status(403).json({ error: "Only the group admin can delete this group" });
+      return res.status(403).json({ error: "Only the group creator can delete this group" });
     }
 
     const participants = [...c.participants];
@@ -949,8 +1001,8 @@ app.post("/api/conversations/:id/pins/:messageId", requireAuth, async (req: Auth
     const messageId = parseObjectId(req.params.messageId);
     const c = await ConversationModel.findById(conversationId);
     if (!c || !isMember(c, req.userId!)) return res.status(403).json({ error: "Not a conversation member" });
-    if (c.type === "group" && String(c.creatorId) !== req.userId) {
-      return res.status(403).json({ error: "Only the group admin can pin messages" });
+    if (c.type === "group" && !isGroupAdmin(c, req.userId!)) {
+      return res.status(403).json({ error: "Only a group admin can pin messages" });
     }
     const msg = await MessageModel.findOne({ _id: messageId, conversationId: c._id, deletedAt: { $exists: false } }).lean();
     if (!msg) return res.status(404).json({ error: "Message not found" });
@@ -972,8 +1024,8 @@ app.delete("/api/conversations/:id/pins/:messageId", requireAuth, async (req: Au
     const messageId = parseObjectId(req.params.messageId);
     const c = await ConversationModel.findById(conversationId);
     if (!c || !isMember(c, req.userId!)) return res.status(403).json({ error: "Not a conversation member" });
-    if (c.type === "group" && String(c.creatorId) !== req.userId) {
-      return res.status(403).json({ error: "Only the group admin can unpin messages" });
+    if (c.type === "group" && !isGroupAdmin(c, req.userId!)) {
+      return res.status(403).json({ error: "Only a group admin can unpin messages" });
     }
     await ConversationModel.updateOne(
       { _id: c._id },

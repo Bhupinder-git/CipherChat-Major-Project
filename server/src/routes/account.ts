@@ -573,6 +573,7 @@ export function createAccountRouter(deps: {
       const groups = await ConversationModel.find({ participants: req.userId, type: "group" });
       for (const g of groups) {
         g.participants = g.participants.filter((p) => String(p) !== req.userId);
+        const remainingAdmins = (g.adminIds ?? []).filter((id) => String(id) !== req.userId);
         if (g.participants.length === 0) {
           const atts = await AttachmentModel.find({ conversationId: g._id }).lean();
           for (const att of atts) await deleteStoredFile(att.storageName);
@@ -580,7 +581,14 @@ export function createAccountRouter(deps: {
           await MessageModel.deleteMany({ conversationId: g._id });
           await ConversationModel.deleteOne({ _id: g._id });
         } else {
-          if (String(g.creatorId) === req.userId) g.creatorId = g.participants[0];
+          if (String(g.creatorId) === req.userId) {
+            const remainingIds = g.participants.map(String);
+            const nextCreatorId = remainingAdmins.map(String).find((id) => remainingIds.includes(id)) ?? remainingIds[0];
+            g.creatorId = new mongoose.Types.ObjectId(nextCreatorId);
+            g.adminIds = remainingAdmins.filter((id) => String(id) !== nextCreatorId);
+          } else {
+            g.adminIds = remainingAdmins;
+          }
           await g.save();
           emitToConversation(g, "conversation:updated", { conversationId: String(g._id) });
         }

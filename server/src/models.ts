@@ -81,6 +81,7 @@ const conversationSchema = new Schema(
     description: { type: String, trim: true, maxlength: 300 },
     avatar: { type: String, maxlength: 500 },
     creatorId: { type: Schema.Types.ObjectId, ref: "User" },
+    adminIds: { type: [Schema.Types.ObjectId], ref: "User", default: [] },
     participants: { type: [Schema.Types.ObjectId], ref: "User", required: true },
     participantKey: { type: String, required: true, unique: true },
     lastMessage: { type: Schema.Types.ObjectId, ref: "Message" },
