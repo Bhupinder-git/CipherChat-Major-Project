@@ -215,7 +215,10 @@ export function openUploadStream(storageName: string): fs.ReadStream {
   return fs.createReadStream(fullPath);
 }
 
-export async function parseMultipartFiles(req: Request): Promise<Array<{ name: string; buffer: Buffer }>> {
+export async function parseMultipartPayload(
+  req: Request,
+  options: { requireFiles?: boolean } = {}
+): Promise<{ files: Array<{ name: string; buffer: Buffer }>; fields: Record<string, string> }> {
   const contentType = req.headers["content-type"] ?? "";
   if (!contentType.toLowerCase().includes("multipart/form-data")) {
     throw Object.assign(new Error("Expected multipart/form-data request"), { status: 400 });
@@ -247,7 +250,7 @@ export async function parseMultipartFiles(req: Request): Promise<Array<{ name: s
 
   const entries = [...formData.getAll("files"), ...formData.getAll("file")];
   const files = entries.filter((entry): entry is File => typeof entry !== "string");
-  if (!files.length) {
+  if (!files.length && options.requireFiles !== false) {
     throw Object.assign(new Error("No files supplied"), { status: 400 });
   }
   if (files.length > MAX_FILES_PER_UPLOAD) {
@@ -259,5 +262,13 @@ export async function parseMultipartFiles(req: Request): Promise<Array<{ name: s
     const ab = await file.arrayBuffer();
     result.push({ name: file.name, buffer: Buffer.from(ab) });
   }
-  return result;
+  const fields: Record<string, string> = {};
+  for (const [name, value] of formData.entries()) {
+    if (typeof value === "string") fields[name] = value;
+  }
+  return { files: result, fields };
+}
+
+export async function parseMultipartFiles(req: Request): Promise<Array<{ name: string; buffer: Buffer }>> {
+  return (await parseMultipartPayload(req)).files;
 }

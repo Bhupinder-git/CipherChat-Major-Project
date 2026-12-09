@@ -13,8 +13,8 @@ All REST routes are prefixed with `/api`. Protected routes require the `cipherch
 | `POST` | `/api/auth/login` | Public | `{ email, password }` | `200 { user }` + sets auth cookie; `401` on invalid credentials |
 | `POST` | `/api/auth/logout` | Optional | — | `200 { ok: true }`, clears cookie, disconnects matching socket |
 | `GET` | `/api/auth/me` | Required | — | `200 { user }` (includes `email` for self only) |
-| `PATCH` | `/api/auth/me` | Required | `{ username?, avatar? }` (`http`/`https` or `null`) | `200 { user }`; `409` if username taken |
-| `PATCH` | `/api/auth/privacy` | Required | `{ searchVisibility?, allowGroupAdds?, ... }` | `200 { user }`; search visibility is `everyone`, `contacts` (people you saved), or `nobody` |
+| `PATCH` | `/api/auth/me` | Required | `{ username?, avatar?, bio? }` (avatar URL is `http`/`https` or `null`; bio max 300 characters) | `200 { user }`; `409` if username taken |
+| `PATCH` | `/api/auth/privacy` | Required | `{ searchVisibility?, statusVisibility?, allowGroupAdds?, ... }` | `200 { user }`; visibility settings support `everyone`, `contacts` (people you saved), or `nobody` where applicable |
 | `POST` | `/api/auth/password` | Required | `{ currentPassword, newPassword }` | `200 { user }`, increments `tokenVersion`, rotates cookie |
 | `DELETE` | `/api/auth/me` | Required | `{ password }` | `204`, deletes account, direct chats, updates/deletes groups |
 
@@ -26,6 +26,10 @@ All REST routes are prefixed with `/api`. Protected routes require the `cipherch
 | `GET` | `/api/contacts` | Required | — | `200 { contacts }`, returns saved contact profiles |
 | `POST` | `/api/contacts/:userId` | Required | — | `200 { contact }`, saves a discoverable user; respects block and search visibility |
 | `DELETE` | `/api/contacts/:userId` | Required | — | `200 { ok: true, contactId }`, removes a saved contact |
+| `GET` | `/api/statuses` | Required | — | `200 { statuses: StatusUpdateDto[] }`, returns unexpired personal updates visible to the viewer; each status may include an authenticated media URL |
+| `POST` | `/api/statuses` | Required | `multipart/form-data`: optional `text` (max 280 characters) and at most one `files` image/video | `200 { status }`; requires text or media; statuses expire after 24 hours and replacing one deletes its old media |
+| `GET` | `/api/statuses/:statusId/media` | Status owner or permitted viewer | — | Streams the image/video only while the status is active and visible to the viewer |
+| `DELETE` | `/api/statuses` | Required | — | `200 { ok: true }`, removes the caller's status and its media |
 | `GET` | `/api/conversations` | Required | — | `200 { conversations }` sorted pinned-first then `updatedAt` desc, includes `unreadCount`, `pinned`, `archived` |
 | `POST` | `/api/conversations/direct` | Required | `{ userId }` | `200 { conversation }` (upsert by sorted `participantKey`); `400` if self/missing user |
 | `GET` | `/api/conversations/:id/call-activities` | Direct-conversation member | — | `200 { activities: CallActivityDto[] }`, derived from persisted call records scoped to the exact two participants; used for in-chat activity cards and media-matched callbacks, not user-authored messages; `400` for groups |

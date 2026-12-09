@@ -14,9 +14,9 @@ Date: 2026-12-05
 | **Socket.IO Auth** | Handshake verifies JWT + `tokenVersion` + active `SessionModel`; room join & events validate conversation membership | `server/src/auth.ts`, `server/src/index.ts` |
 | **Rate Limiting & Headers** | `helmet` CSP + CORS allowlist (`CLIENT_ORIGIN`); scoped `authLimiter` on sensitive auth routes (`60/15m` prod) | `server/src/index.ts` |
 | **Input & URL Safety** | Zod schemas on all inputs; `safeHttpUrlSchema` blocks `javascript:`/`data:` avatar & GIF URLs; regex escaping on searches | `server/src/index.ts`, `server/src/routes/account.ts` |
-| **File Upload Defense** | Disk multipart limit (`MAX_UPLOAD_MB`), magic-byte inspection (`storage.ts`), `Content-Disposition: attachment` download support | `server/src/storage.ts`, `server/src/index.ts` |
+| **File Upload Defense** | Disk multipart limit (`MAX_UPLOAD_MB`), extension and magic-byte inspection (`storage.ts`); status media is restricted to validated images/videos and served through an authenticated, visibility-checked, `no-store` endpoint | `server/src/storage.ts`, `server/src/index.ts` |
 | **Ghost Data Protection** | Atomic `findOneAndUpdate` claim/consume, `$unset` payload & `deleteStoredFile` on consume/revoke, excluded from global search & `/api/attachments/:id` | `server/src/index.ts` |
-| **Privacy & Abuse** | User blocking (`blockedUsers`), saved contacts, `searchVisibility`, `allowDirectMessages`, contact-aware `allowGroupAdds`, `readReceipts`, `onlineStatusVisibility`, `profilePhotoVisibility`, `ReportModel` | `server/src/index.ts`, `server/src/routes/account.ts` |
+| **Privacy & Abuse** | User blocking (`blockedUsers`), saved contacts, `searchVisibility`, `statusVisibility`, `allowDirectMessages`, contact-aware `allowGroupAdds`, `readReceipts`, `onlineStatusVisibility`, `profilePhotoVisibility`, `ReportModel` | `server/src/index.ts`, `server/src/routes/account.ts` |
 
 ## 2. Production Hardening Requirements
 - Set `NODE_ENV=production` and a strong `>=32` character random `JWT_SECRET` (enforced by startup guard in `server/src/config.ts`).
@@ -27,3 +27,4 @@ Date: 2026-12-05
 ## 3. Honest Architectural Boundaries
 - **Transport Encryption vs. E2EE**: CipherChat encrypts data in transit when served over TLS/HTTPS and secures passwords, tokens, PINs, and sessions on the server. **End-to-End Encryption (Signal X3DH / Double Ratchet client-side key exchange)** and **client-encrypted cloud backups** are **`NOT_IMPLEMENTED`** in this release.
 - **Ghost Mode Boundaries**: Ghost Mode enforces one-time server retrieval and deletion of payload + attachments, plus revocation before viewing. As disclosed in the UI, no web application can technically prevent OS screenshots, camera photos of screens, or clipboard copying during visibility.
+- **Personal Status Boundaries**: Text and image/video statuses expire after 24 hours. Status media URLs require an authenticated session and visibility checks on every request; media is removed when a status is replaced, deleted, expires, or its owner account is deleted. This is not end-to-end encryption, so authorized viewers can still save or capture media.

@@ -7,7 +7,15 @@ import rateLimit from "express-rate-limit";
 import mongoose from "mongoose";
 import { Server } from "socket.io";
 import { z } from "zod";
-import type { AttachmentMeta, CallActivityDto, GhostStatus, MessageDto, MessageKind, ReplyRef } from "@cipherchat/shared";
+import type {
+  AttachmentMeta,
+  CallActivityDto,
+  GhostStatus,
+  MessageDto,
+  MessageKind,
+  ReplyRef,
+  StatusUpdateDto,
+} from "@cipherchat/shared";
 import {
   attachCallSignaling,
   callingEnv,
@@ -18,11 +26,26 @@ import {
   createCallRoutes,
 } from "@cipherchat-calling/server/integration";
 import { config } from "./config.js";
-import { AttachmentModel, ConversationModel, MessageModel, ReportModel, SessionModel, UserModel } from "./models.js";
+import {
+  AttachmentModel,
+  ConversationModel,
+  MessageModel,
+  ReportModel,
+  SessionModel,
+  StatusUpdateModel,
+  UserModel,
+} from "./models.js";
 import { publicUser, requireAuth, verifySessionToken, type AuthedRequest } from "./auth.js";
 import { cipherChatCallingAuthAdapter } from "./callingAdapter.js";
 import { toGroupCallActivity } from "./callActivities.js";
-import { copyStoredFile, deleteStoredFile, openUploadStream, parseMultipartFiles, saveValidatedFile } from "./storage.js";
+import {
+  copyStoredFile,
+  deleteStoredFile,
+  openUploadStream,
+  parseMultipartFiles,
+  parseMultipartPayload,
+  saveValidatedFile,
+} from "./storage.js";
 import { fetchGifs, isAllowedGifUrl } from "./gifs.js";
 import { findStickerById, STICKER_PACKS } from "./stickers.js";
 import { generateOpaqueToken } from "./security.js";
@@ -74,6 +97,7 @@ attachCallSignaling({
 // Multi-session presence tracker: userId -> Set<socketId>
 const onlineUsers = new Map<string, Set<string>>();
 const isUserOnline = (userId: string) => (onlineUsers.get(userId)?.size ?? 0) > 0;
+let statusMediaCleanupInterval: NodeJS.Timeout | undefined;
 
 const idSchema = z.string().regex(/^[a-f\d]{24}$/i);
 const safeHttpUrlSchema = z
@@ -82,6 +106,16 @@ const safeHttpUrlSchema = z
   .url()
   .max(500)
   .refine((val) => /^https?:\/\//i.test(val), "URL must start with http:// or https://");
+
+const cleanupExpiredStatusMedia = async () => {
+  const now = new Date();
+  const expired = await StatusUpdateModel.find({ expiresAt: { $lte: now } })
+    .select("media.storageName")
+    .lean();
+  if (!expired.length) return;
+  await StatusUpdateModel.deleteMany({ _id: { $in: expired.map((status) => status._id) }, expiresAt: { $lte: now } });
+  await Promise.all(expired.map((status) => status.media?.storageName && deleteStoredFile(status.media.storageName)));
+};
 
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const parseObjectId = (value: unknown) => {
@@ -383,7 +417,7 @@ app.get("/api/contacts", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const user = await UserModel.findById(req.userId)
       .select("contacts")
-      .populate("contacts", "username avatar privacy")
+      .populate("contacts", "username avatar bio privacy")
       .lean();
     const contacts = (user?.contacts ?? []).filter(Boolean).map((contact: any) => safeUserWithPresence(contact));
     res.json({ contacts });
@@ -432,6 +466,177 @@ app.delete("/api/contacts/:userId", requireAuth, async (req: AuthedRequest, res,
       { $pull: { contacts: new mongoose.Types.ObjectId(targetUserId) } }
     );
     res.json({ ok: true, contactId: targetUserId });
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.get("/api/statuses", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    await cleanupExpiredStatusMedia();
+    const viewer = await UserModel.findById(req.userId).select("blockedUsers").lean();
+    const blockedIds = viewer?.blockedUsers?.map(String) ?? [];
+    const visibleContacts = await UserModel.find({
+      _id: { $nin: [req.userId, ...blockedIds] },
+      blockedUsers: { $ne: req.userId },
+      $or: [
+        { "privacy.statusVisibility": "everyone" },
+        { "privacy.statusVisibility": { $in: ["contacts", null] }, contacts: req.userId },
+      ],
+    })
+      .select("_id")
+      .lean();
+    const visibleUserIds = [req.userId!, ...visibleContacts.map((user) => String(user._id))];
+    const docs = await StatusUpdateModel.find({
+      userId: { $in: visibleUserIds },
+      expiresAt: { $gt: new Date() },
+    })
+      .sort({ createdAt: -1 })
+      .populate<{
+        userId: { _id: mongoose.Types.ObjectId; username: string; avatar?: string; bio?: string; privacy?: unknown } | null;
+      }>("userId", "username avatar bio privacy")
+      .lean();
+    const statuses: StatusUpdateDto[] = docs
+      .filter((doc) => doc.userId !== null)
+      .map((doc) => {
+        const author = doc.userId!;
+        return {
+          id: String(doc._id),
+          user: safeUserWithPresence(author),
+          text: doc.text,
+          ...(doc.media
+            ? {
+                media: {
+                  url: `/api/statuses/${doc._id}/media`,
+                  mimeType: doc.media.mimeType,
+                  category: doc.media.category,
+                },
+              }
+            : {}),
+          createdAt: new Date(doc.createdAt).toISOString(),
+          expiresAt: new Date(doc.expiresAt).toISOString(),
+          isMine: String(author._id) === req.userId,
+        };
+      });
+    res.json({ statuses });
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.post("/api/statuses", requireAuth, async (req: AuthedRequest, res, next) => {
+  let newMediaStorageName: string | undefined;
+  try {
+    const payload = await parseMultipartPayload(req, { requireFiles: false });
+    if (payload.files.length > 1) {
+      return res.status(400).json({ error: "A status can include one image or video" });
+    }
+    const { text } = z.object({ text: z.string().trim().max(280).default("") }).parse(payload.fields);
+    if (!text && payload.files.length === 0) {
+      return res.status(400).json({ error: "Add text, an image, or a video to your status" });
+    }
+
+    let media: {
+      storageName: string;
+      originalName: string;
+      mimeType: string;
+      size: number;
+      category: "image" | "video";
+    } | undefined;
+    if (payload.files[0]) {
+      const saved = await saveValidatedFile(payload.files[0].name, payload.files[0].buffer);
+      newMediaStorageName = saved.storageName;
+      if (saved.category !== "image" && saved.category !== "video") {
+        throw Object.assign(new Error("Status media must be an image or video"), { status: 400 });
+      }
+      media = { ...saved, category: saved.category };
+    }
+
+    const user = await UserModel.findById(req.userId).select("username avatar bio privacy").lean();
+    if (!user) throw Object.assign(new Error("Account not found"), { status: 404 });
+    const createdAt = new Date();
+    const expiresAt = new Date(createdAt.getTime() + 24 * 60 * 60 * 1000);
+    const previous = await StatusUpdateModel.findOne({ userId: req.userId }).select("media.storageName").lean();
+    const status = await StatusUpdateModel.findOneAndUpdate(
+      { userId: req.userId },
+      {
+        $set: { text, createdAt, expiresAt, ...(media ? { media } : {}) },
+        ...(!media ? { $unset: { media: 1 } } : {}),
+      },
+      { new: true, upsert: true, runValidators: true }
+    );
+    newMediaStorageName = undefined;
+    if (previous?.media?.storageName && previous.media.storageName !== media?.storageName) {
+      await deleteStoredFile(previous.media.storageName);
+    }
+
+    res.json({
+      status: {
+        id: String(status._id),
+        user: safeUserWithPresence(user),
+        text: status.text,
+        ...(status.media
+          ? {
+              media: {
+                url: `/api/statuses/${status._id}/media`,
+                mimeType: status.media.mimeType,
+                category: status.media.category,
+              },
+            }
+          : {}),
+        createdAt: status.createdAt.toISOString(),
+        expiresAt: status.expiresAt.toISOString(),
+        isMine: true,
+      } satisfies StatusUpdateDto,
+    });
+  } catch (e) {
+    if (newMediaStorageName) await deleteStoredFile(newMediaStorageName);
+    next(e);
+  }
+});
+
+app.get("/api/statuses/:statusId/media", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const statusId = parseObjectId(req.params.statusId);
+    const status = await StatusUpdateModel.findOne({
+      _id: statusId,
+      expiresAt: { $gt: new Date() },
+    }).lean();
+    if (!status?.media) return res.status(404).json({ error: "Status media not found" });
+
+    const ownerId = String(status.userId);
+    const viewerId = req.userId!;
+    if (ownerId !== viewerId) {
+      const owner = await UserModel.findById(ownerId).select("privacy.statusVisibility contacts").lean();
+      const canView =
+        owner !== null &&
+        (owner.privacy?.statusVisibility === "everyone" ||
+          ((owner.privacy?.statusVisibility === "contacts" || !owner.privacy?.statusVisibility) &&
+            owner.contacts?.some((contactId) => String(contactId) === viewerId)));
+      if (!canView || (await hasBlockedRelationship(ownerId, viewerId))) {
+        return res.status(404).json({ error: "Status media not found" });
+      }
+    }
+
+    res.setHeader("Content-Type", status.media.mimeType);
+    res.setHeader("Content-Disposition", "inline");
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    const stream = openUploadStream(status.media.storageName);
+    stream.on("error", () => {
+      if (!res.headersSent) res.status(404).json({ error: "Status media file missing" });
+    });
+    stream.pipe(res);
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.delete("/api/statuses", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const status = await StatusUpdateModel.findOneAndDelete({ userId: req.userId }).lean();
+    if (status?.media?.storageName) await deleteStoredFile(status.media.storageName);
+    res.json({ ok: true });
   } catch (e) {
     next(e);
   }
@@ -513,7 +718,7 @@ app.get("/api/messages/search", requireAuth, async (req: AuthedRequest, res, nex
 app.get("/api/conversations", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const rows = await ConversationModel.find({ participants: req.userId })
-      .populate("participants", "username avatar privacy")
+      .populate("participants", "username avatar bio privacy")
       .populate("lastMessage")
       .sort({ updatedAt: -1 });
     const summaries = (await Promise.all(rows.map((c) => formatConversationSummary(c, req.userId!)))).filter(
@@ -556,7 +761,7 @@ app.post("/api/conversations/direct", requireAuth, async (req: AuthedRequest, re
       { $setOnInsert: { participants: [req.userId, userId], participantKey: key } },
       { upsert: true, new: true }
     )
-      .populate("participants", "username avatar privacy")
+      .populate("participants", "username avatar bio privacy")
       .populate("lastMessage");
 
     const summary = await formatConversationSummary(c, req.userId!);
@@ -687,7 +892,7 @@ app.post("/api/conversations/group", requireAuth, async (req: AuthedRequest, res
       participants: memberIds,
       participantKey: `group:${new mongoose.Types.ObjectId().toString()}`,
     });
-    const populated = await ConversationModel.findById(c._id).populate("participants", "username avatar privacy");
+    const populated = await ConversationModel.findById(c._id).populate("participants", "username avatar bio privacy");
     const payload = await formatConversationSummary(populated, req.userId!);
     emitToConversation(c, "conversation:created", { conversationId: String(c._id) });
     res.status(201).json({ conversation: payload });
@@ -733,7 +938,7 @@ app.patch("/api/conversations/:id/group", requireAuth, async (req: AuthedRequest
     await c.save();
 
     const populated = await ConversationModel.findById(c._id)
-      .populate("participants", "username avatar privacy")
+      .populate("participants", "username avatar bio privacy")
       .populate("lastMessage");
     const summary = await formatConversationSummary(populated, req.userId!);
     emitToConversation(c, "conversation:updated", { conversationId: String(c._id) });
@@ -768,7 +973,7 @@ app.put("/api/conversations/:id/admins/:userId", requireAuth, async (req: Authed
     await c.save();
 
     const populated = await ConversationModel.findById(c._id)
-      .populate("participants", "username avatar privacy")
+      .populate("participants", "username avatar bio privacy")
       .populate("lastMessage");
     const summary = await formatConversationSummary(populated, req.userId!);
     emitToConversation(c, "conversation:updated", { conversationId: String(c._id) });
@@ -830,7 +1035,7 @@ app.post("/api/conversations/join/:inviteCode", requireAuth, async (req: AuthedR
     }
     if (isMember(c, req.userId!)) {
       const populated = await ConversationModel.findById(c._id)
-        .populate("participants", "username avatar privacy")
+        .populate("participants", "username avatar bio privacy")
         .populate("lastMessage");
       return res.json({ joined: true, conversation: await formatConversationSummary(populated, req.userId!) });
     }
@@ -852,7 +1057,7 @@ app.post("/api/conversations/join/:inviteCode", requireAuth, async (req: AuthedR
     c.participants.push(new mongoose.Types.ObjectId(req.userId!));
     await c.save();
     const populated = await ConversationModel.findById(c._id)
-      .populate("participants", "username avatar privacy")
+      .populate("participants", "username avatar bio privacy")
       .populate("lastMessage");
     emitToConversation(c, "conversation:updated", { conversationId: String(c._id) });
     res.json({ joined: true, conversation: await formatConversationSummary(populated, req.userId!) });
@@ -913,7 +1118,7 @@ app.post("/api/conversations/:id/participants", requireAuth, async (req: AuthedR
     await c.save();
 
     const populated = await ConversationModel.findById(c._id)
-      .populate("participants", "username avatar privacy")
+      .populate("participants", "username avatar bio privacy")
       .populate("lastMessage");
     const summary = await formatConversationSummary(populated, req.userId!);
     emitToConversation(c, "conversation:updated", { conversationId: String(c._id) });
@@ -968,7 +1173,7 @@ app.delete("/api/conversations/:id/participants/:userId", requireAuth, async (re
 
     emitToConversation(c, "conversation:updated", { conversationId });
     const populated = await ConversationModel.findById(c._id)
-      .populate("participants", "username avatar privacy")
+      .populate("participants", "username avatar bio privacy")
       .populate("lastMessage");
     const summary = isSelfLeave ? null : await formatConversationSummary(populated, req.userId!);
     res.json({ ok: true, conversation: summary });
@@ -2135,6 +2340,18 @@ export { app, httpServer };
 const start = async () => {
   await mongoose.connect(config.MONGODB_URI);
   await MessageModel.collection.dropIndex("senderId_1_requestId_1").catch(() => undefined);
+  try {
+    await StatusUpdateModel.collection.dropIndex("expiresAt_1");
+  } catch (error) {
+    if (
+      typeof error !== "object" ||
+      error === null ||
+      !("code" in error) ||
+      (error.code !== 26 && error.code !== 27)
+    ) {
+      throw error;
+    }
+  }
   await Promise.all([
     UserModel.createIndexes(),
     SessionModel.createIndexes(),
@@ -2142,13 +2359,20 @@ const start = async () => {
     ConversationModel.createIndexes(),
     AttachmentModel.createIndexes(),
     MessageModel.createIndexes(),
+    StatusUpdateModel.createIndexes(),
     CallModel.createIndexes(),
   ]);
+  await cleanupExpiredStatusMedia();
+  statusMediaCleanupInterval = setInterval(() => {
+    void cleanupExpiredStatusMedia().catch((error) => console.error("Expired status media cleanup failed", error));
+  }, 60_000);
+  statusMediaCleanupInterval.unref();
   return httpServer.listen(config.PORT, () => console.log(`CipherChat API listening on ${config.PORT}`));
 };
 
 const shutdown = async (signal: string) => {
   console.log(`Received ${signal}; shutting down`);
+  if (statusMediaCleanupInterval) clearInterval(statusMediaCleanupInterval);
   await new Promise<void>((resolve) => io.close(() => resolve()));
   await mongoose.connection.close();
   httpServer.close(() => process.exit(0));

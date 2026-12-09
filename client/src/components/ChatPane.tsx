@@ -25,8 +25,6 @@ import {
   Smile,
   Sparkles,
   Upload,
-  Wifi,
-  WifiOff,
   Video,
   X,
 } from "lucide-react";
@@ -729,7 +727,7 @@ export function ChatPane({
               ) : isGroup ? (
                 `${memberCount} members · Group conversation`
               ) : isOtherOnline ? (
-                "Active now"
+                "Online"
               ) : (
                 "Offline"
               )}
@@ -738,22 +736,6 @@ export function ChatPane({
         </div>
 
         <div className="flex items-center gap-space-1.5 sm:gap-space-2 shrink-0">
-          <span
-            aria-live="polite"
-            className={`hidden sm:inline-flex items-center gap-space-1.5 px-space-3 py-space-1.5 rounded-pill text-caption-sm font-mono uppercase ${
-              socket?.connected
-                ? "bg-online/15 text-[#147a32] dark:text-[#7ef09e]"
-                : "bg-warning/15 text-[#9a5c00] dark:text-[#ffd28a]"
-            }`}
-          >
-            {socket?.connected ? (
-              <Wifi className="w-3.5 h-3.5" aria-hidden="true" />
-            ) : (
-              <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
-            )}
-            <span>{socket?.connected ? "Live" : "Offline"}</span>
-          </span>
-
           {isGroup ? (
             incomingGroupInvite ? (
               <button

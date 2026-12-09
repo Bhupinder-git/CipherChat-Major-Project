@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from "react";
-import { Check, LoaderCircle, MessageCircle, Search, UserMinus, UserPlus, Users } from "lucide-react";
-import type { PublicUser } from "@cipherchat/shared";
+import { Check, Image, LoaderCircle, MessageCircle, Search, Send, UserMinus, UserPlus, Users, X } from "lucide-react";
+import type { PublicUser, StatusUpdateDto } from "@cipherchat/shared";
 import toast from "react-hot-toast";
 import { Avatar } from "./Avatar";
-import { api, apiError } from "../lib/api";
+import { api, apiError, resolveAttachmentUrl } from "../lib/api";
 
 export function ContactsView({ onOpenUser }: { onOpenUser: (user: PublicUser) => void }) {
   const [contacts, setContacts] = useState<PublicUser[]>([]);
+  const [statuses, setStatuses] = useState<StatusUpdateDto[]>([]);
+  const [statusText, setStatusText] = useState("");
+  const [statusMedia, setStatusMedia] = useState<File | null>(null);
+  const [statusMediaPreview, setStatusMediaPreview] = useState("");
   const [results, setResults] = useState<PublicUser[]>([]);
   const [query, setQuery] = useState("");
   const [loadingContacts, setLoadingContacts] = useState(true);
@@ -14,6 +18,18 @@ export function ContactsView({ onOpenUser }: { onOpenUser: (user: PublicUser) =>
   const [busyContactId, setBusyContactId] = useState<string | null>(null);
   const [contactError, setContactError] = useState("");
   const [searchError, setSearchError] = useState("");
+  const [statusError, setStatusError] = useState("");
+  const [statusBusy, setStatusBusy] = useState(false);
+
+  useEffect(() => {
+    if (!statusMedia) {
+      setStatusMediaPreview("");
+      return;
+    }
+    const previewUrl = URL.createObjectURL(statusMedia);
+    setStatusMediaPreview(previewUrl);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [statusMedia]);
 
   useEffect(() => {
     let active = true;
@@ -28,10 +44,59 @@ export function ContactsView({ onOpenUser }: { onOpenUser: (user: PublicUser) =>
       .finally(() => {
         if (active) setLoadingContacts(false);
       });
+    api
+      .get("/statuses")
+      .then((response) => {
+        if (!active) return;
+        const nextStatuses: StatusUpdateDto[] = response.data.statuses ?? [];
+        setStatuses(nextStatuses);
+        setStatusText(nextStatuses.find((status) => status.isMine)?.text ?? "");
+      })
+      .catch((error) => {
+        if (active) setStatusError(apiError(error));
+      });
     return () => {
       active = false;
     };
   }, []);
+
+  const saveStatus = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setStatusBusy(true);
+    setStatusError("");
+    try {
+      const formData = new FormData();
+      formData.append("text", statusText);
+      if (statusMedia) formData.append("files", statusMedia, statusMedia.name);
+      const response = await api.post("/statuses", formData);
+      setStatuses((current) => [
+        response.data.status,
+        ...current.filter((status) => !status.isMine),
+      ]);
+      setStatusMedia(null);
+      setStatusText(response.data.status.text);
+      toast.success("Status shared for 24 hours");
+    } catch (error) {
+      setStatusError(apiError(error));
+    } finally {
+      setStatusBusy(false);
+    }
+  };
+
+  const clearStatus = async () => {
+    setStatusBusy(true);
+    setStatusError("");
+    try {
+      await api.delete("/statuses");
+      setStatuses((current) => current.filter((status) => !status.isMine));
+      setStatusText("");
+      toast.success("Status removed");
+    } catch (error) {
+      setStatusError(apiError(error));
+    } finally {
+      setStatusBusy(false);
+    }
+  };
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -108,6 +173,129 @@ export function ContactsView({ onOpenUser }: { onOpenUser: (user: PublicUser) =>
             Find people, save contacts, and start a conversation.
           </p>
         </header>
+
+        <section aria-labelledby="statuses-heading" className="glass-panel rounded-window p-space-4 sm:p-space-5 flex flex-col gap-space-3">
+          <div className="flex items-center justify-between gap-space-2">
+            <div>
+              <h2 id="statuses-heading" className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
+                Status
+              </h2>
+              <p className="text-caption-sm text-light-text-tertiary dark:text-dark-text-tertiary mt-space-0.5">
+                Text, image, and video updates disappear after 24 hours.
+              </p>
+            </div>
+          </div>
+          <form onSubmit={(event) => void saveStatus(event)} className="flex flex-col sm:flex-row gap-space-2">
+            <label className="flex-1 min-w-0">
+              <span className="sr-only">Your status</span>
+              <textarea
+                value={statusText}
+                onChange={(event) => setStatusText(event.target.value)}
+                maxLength={280}
+                rows={2}
+                placeholder="Share a short update…"
+                aria-label="Your status"
+                className="ui-input-sm w-full resize-y"
+              />
+            </label>
+            <div className="flex sm:flex-col items-center sm:items-stretch justify-between sm:justify-end gap-space-2">
+              <span className="text-caption-sm text-light-text-tertiary dark:text-dark-text-tertiary" aria-live="polite">
+                {statusText.length}/280
+              </span>
+              <button
+                type="submit"
+                disabled={statusBusy || (!statusText.trim() && !statusMedia)}
+                className="ui-btn-compact bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary disabled:opacity-50"
+              >
+                {statusBusy ? <LoaderCircle className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Send className="w-4 h-4" aria-hidden="true" />}
+                <span>Share</span>
+              </button>
+            </div>
+          </form>
+          <label className="w-fit min-h-[40px] px-space-3 py-space-2 rounded-input surface-card text-secondary-md inline-flex items-center gap-space-2 cursor-pointer hover:bg-light-primary/5 dark:hover:bg-white/5">
+            <Image className="w-4 h-4 text-light-primary dark:text-dark-primary" aria-hidden="true" />
+            <span>Add image or video</span>
+            <input
+              type="file"
+              accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm"
+              aria-label="Add an image or video to your status"
+              className="sr-only"
+              onChange={(event) => setStatusMedia(event.target.files?.[0] ?? null)}
+            />
+          </label>
+          {statusMedia && statusMediaPreview && (
+            <div className="relative max-w-md rounded-input overflow-hidden surface-card">
+              {statusMedia.type.startsWith("video/") ? (
+                <video src={statusMediaPreview} controls playsInline className="w-full max-h-64 object-contain" />
+              ) : (
+                <img src={statusMediaPreview} alt="Status media preview" className="w-full max-h-64 object-contain" />
+              )}
+              <button
+                type="button"
+                aria-label="Remove selected status media"
+                onClick={() => setStatusMedia(null)}
+                className="absolute top-space-2 right-space-2 w-8 h-8 rounded-pill bg-ink-black/70 text-white inline-flex items-center justify-center"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+          {statusError && <p role="alert" className="text-caption-sm text-danger">{statusError}</p>}
+          {statuses.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-space-2">
+              {statuses.map((status) => (
+                <article key={status.id} className="surface-card rounded-input p-space-3 flex items-start gap-space-3 min-w-0">
+                  <Avatar name={status.user.username} src={status.user.avatar} size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-space-2">
+                      <p className="text-secondary-md font-semibold text-light-on-surface dark:text-dark-on-surface truncate">
+                        {status.isMine ? "Your status" : status.user.username}
+                      </p>
+                      <time
+                        className="text-caption-sm text-light-text-tertiary dark:text-dark-text-tertiary shrink-0"
+                        dateTime={status.createdAt}
+                      >
+                        {new Date(status.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                      </time>
+                    </div>
+                    <p className="text-secondary-md text-light-text-secondary dark:text-dark-text-secondary whitespace-pre-wrap break-words mt-space-1">
+                      {status.text}
+                    </p>
+                    {status.media && (
+                      status.media.category === "video" ? (
+                        <video
+                          src={resolveAttachmentUrl(status.media.url)}
+                          controls
+                          playsInline
+                          aria-label={`${status.user.username}'s status video`}
+                          className="w-full max-h-64 rounded-input mt-space-2 bg-ink-black object-contain"
+                        />
+                      ) : (
+                        <img
+                          src={resolveAttachmentUrl(status.media.url)}
+                          alt={`${status.user.username}'s status`}
+                          className="w-full max-h-64 rounded-input mt-space-2 object-contain"
+                        />
+                      )
+                    )}
+                  </div>
+                  {status.isMine && (
+                    <button
+                      type="button"
+                      aria-label="Remove your status"
+                      title="Remove status"
+                      disabled={statusBusy}
+                      onClick={() => void clearStatus()}
+                      className="ui-icon-btn-sm text-light-text-tertiary dark:text-dark-text-tertiary disabled:opacity-50"
+                    >
+                      <X className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
 
         <div className="glass-panel rounded-window p-space-4 sm:p-space-5 flex flex-col gap-space-3">
           <label className="relative block">
@@ -221,6 +409,11 @@ export function ContactsView({ onOpenUser }: { onOpenUser: (user: PublicUser) =>
                     <p className="text-caption-sm text-light-text-tertiary dark:text-dark-text-tertiary">
                       {person.online ? "Online" : "Saved contact"}
                     </p>
+                    {person.bio && (
+                      <p className="text-caption-sm text-light-text-secondary dark:text-dark-text-secondary truncate mt-space-0.5">
+                        {person.bio}
+                      </p>
+                    )}
                   </div>
                   <button
                     type="button"

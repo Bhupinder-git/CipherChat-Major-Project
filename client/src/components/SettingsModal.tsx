@@ -36,7 +36,7 @@ export function SettingsModal({
   user: PublicUser;
   onUserUpdated: (user: PublicUser) => void;
   onClose: () => void;
-  onSaveProfile: (changes: { username?: string; avatar?: string | null }) => Promise<void>;
+  onSaveProfile: (changes: { username?: string; avatar?: string | null; bio?: string | null }) => Promise<void>;
   onDeleteAccount: (password: string) => Promise<void>;
   onLogout: () => Promise<void>;
   onLogoutAll: () => Promise<void>;
@@ -56,6 +56,7 @@ export function SettingsModal({
   const [showDangerZone, setShowDangerZone] = useState(false);
   const [username, setUsername] = useState(user.username);
   const [avatar, setAvatar] = useState(user.avatar ?? "");
+  const [bio, setBio] = useState(user.bio ?? "");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [deletePassword, setDeletePassword] = useState("");
@@ -80,6 +81,7 @@ export function SettingsModal({
   useEffect(() => {
     setUsername(user.username);
     setAvatar(user.avatar ?? "");
+    setBio(user.bio ?? "");
     setAutoLockMinutes(user.autoLockMinutes ?? 0);
   }, [user]);
 
@@ -113,7 +115,7 @@ export function SettingsModal({
     event.preventDefault();
     setBusy(true);
     try {
-      await onSaveProfile({ username: username.trim(), avatar: avatar.trim() || null });
+      await onSaveProfile({ username: username.trim(), avatar: avatar.trim() || null, bio: bio.trim() || null });
       setEditingProfile(false);
     } catch (error) {
       toast.error(apiError(error));
@@ -283,6 +285,7 @@ export function SettingsModal({
     allowDirectMessages: "everyone",
     allowGroupAdds: "everyone",
     searchVisibility: "everyone",
+    statusVisibility: "contacts",
     notificationPreviews: true,
   };
 
@@ -377,6 +380,21 @@ export function SettingsModal({
                         required
                         className="w-full px-space-3 py-space-2 rounded-input bg-light-surface/75 dark:bg-white/10 border border-ink-black/15 dark:border-white/15 text-secondary-md text-light-on-surface dark:text-dark-on-surface focus:outline-none focus:border-light-primary dark:focus:border-dark-primary"
                       />
+                    </label>
+
+                    <label className="flex flex-col gap-space-1 text-caption-sm font-medium text-light-text-secondary dark:text-dark-text-secondary">
+                      <span>Bio</span>
+                      <textarea
+                        value={bio}
+                        onChange={(e) => setBio(e.target.value)}
+                        maxLength={300}
+                        rows={3}
+                        placeholder="A little about you (optional)"
+                        className="w-full px-space-3 py-space-2 rounded-input bg-light-surface/75 dark:bg-white/10 border border-ink-black/15 dark:border-white/15 text-secondary-md text-light-on-surface dark:text-dark-on-surface resize-y"
+                      />
+                      <span className="text-right font-normal text-light-text-tertiary dark:text-dark-text-tertiary">
+                        {bio.length}/300
+                      </span>
                     </label>
 
                     <label className="flex flex-col gap-space-1 text-caption-sm font-medium text-light-text-secondary dark:text-dark-text-secondary">
@@ -644,6 +662,27 @@ export function SettingsModal({
                   className="px-space-2 py-space-1 rounded-input bg-light-surface/80 dark:bg-dark-surface/80 border border-ink-black/15 dark:border-white/15 text-caption-sm"
                 >
                   <option value="everyone">Everyone</option>
+                  <option value="nobody">Nobody</option>
+                </select>
+              </div>
+
+              <div className="px-space-4 py-space-3 flex items-center justify-between gap-space-3">
+                <div>
+                  <p className="text-secondary-md font-medium">Status visibility</p>
+                  <p className="text-caption-sm text-light-text-tertiary dark:text-dark-text-tertiary">
+                    Contacts means people you have saved
+                  </p>
+                </div>
+                <select
+                  aria-label="Status visibility"
+                  value={privacy.statusVisibility}
+                  onChange={(e) =>
+                    void updatePrivacy({ statusVisibility: e.target.value as "everyone" | "contacts" | "nobody" })
+                  }
+                  className="px-space-2 py-space-1 rounded-input bg-light-surface/80 dark:bg-dark-surface/80 border border-ink-black/15 dark:border-white/15 text-caption-sm"
+                >
+                  <option value="everyone">Everyone</option>
+                  <option value="contacts">My contacts</option>
                   <option value="nobody">Nobody</option>
                 </select>
               </div>

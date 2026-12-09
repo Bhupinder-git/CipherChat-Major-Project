@@ -41,4 +41,33 @@ describe("InfoPanel group administration", () => {
     expect(markup).toContain('aria-label="Make Member admin"');
     expect(markup).toContain("Owner");
   });
+
+  it("shows a direct contact's bio and simple online presence", () => {
+    const currentUser = user("self-1", "Me");
+    const participant = { ...user("friend-1", "Friend"), bio: "Always exploring" };
+    const conversation: ConversationSummary = {
+      id: "direct-1",
+      type: "direct",
+      participant,
+      participants: [currentUser, participant],
+      updatedAt: new Date(0).toISOString(),
+    };
+    const markup = renderToStaticMarkup(
+      <InfoPanel
+        conversation={conversation}
+        currentUser={currentUser}
+        onlineUserIds={new Set([participant.id])}
+        open
+        onClose={() => undefined}
+        onCreateGroup={() => undefined}
+        onOpenSettings={() => undefined}
+        onConversationUpdated={async () => undefined}
+        onConversationRemoved={() => undefined}
+        onClearMessages={() => undefined}
+      />
+    );
+
+    expect(markup).toContain(">Online</p>");
+    expect(markup).toContain("Always exploring");
+  });
 });

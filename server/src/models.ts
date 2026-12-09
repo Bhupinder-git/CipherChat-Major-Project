@@ -8,6 +8,7 @@ const privacySchema = new Schema(
     allowDirectMessages: { type: String, enum: ["everyone", "shared_groups"], default: "everyone" },
     allowGroupAdds: { type: String, enum: ["everyone", "contacts_or_dm"], default: "everyone" },
     searchVisibility: { type: String, enum: ["everyone", "contacts", "nobody"], default: "everyone" },
+    statusVisibility: { type: String, enum: ["everyone", "contacts", "nobody"], default: "contacts" },
     notificationPreviews: { type: Boolean, default: true },
   },
   { _id: false }
@@ -19,6 +20,7 @@ const userSchema = new Schema(
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     passwordHash: { type: String, required: true },
     avatar: { type: String, maxlength: 500 },
+    bio: { type: String, trim: true, maxlength: 300 },
     tokenVersion: { type: Number, default: 0 },
     emailVerified: { type: Boolean, default: false },
     emailVerificationTokenHash: { type: String },
@@ -62,6 +64,29 @@ const sessionSchema = new Schema(
   { timestamps: true }
 );
 sessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+const statusMediaSchema = new Schema(
+  {
+    storageName: { type: String, required: true },
+    originalName: { type: String, required: true },
+    mimeType: { type: String, required: true },
+    size: { type: Number, required: true },
+    category: { type: String, enum: ["image", "video"], required: true },
+  },
+  { _id: false }
+);
+
+const statusUpdateSchema = new Schema(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: "User", required: true, unique: true },
+    text: { type: String, trim: true, maxlength: 280, default: "" },
+    media: { type: statusMediaSchema },
+    createdAt: { type: Date, required: true },
+    expiresAt: { type: Date, required: true },
+  },
+  { versionKey: false }
+);
+statusUpdateSchema.index({ expiresAt: 1 });
 
 const reportSchema = new Schema(
   {
@@ -206,6 +231,7 @@ messageSchema.index(
 export type User = InferSchemaType<typeof userSchema>;
 export const UserModel = mongoose.model("User", userSchema);
 export const SessionModel = mongoose.model("Session", sessionSchema);
+export const StatusUpdateModel = mongoose.model("StatusUpdate", statusUpdateSchema);
 export const ReportModel = mongoose.model("Report", reportSchema);
 export const ConversationModel = mongoose.model("Conversation", conversationSchema);
 export const AttachmentModel = mongoose.model("Attachment", attachmentSchema);

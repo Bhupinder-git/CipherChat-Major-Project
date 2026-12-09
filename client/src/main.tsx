@@ -506,7 +506,7 @@ function ChatApp({
     }
   };
 
-  const saveProfile = async (changes: { username?: string; avatar?: string | null }) => {
+  const saveProfile = async (changes: { username?: string; avatar?: string | null; bio?: string | null }) => {
     const response = await api.patch("/auth/me", changes);
     setUser(response.data.user);
     onUserUpdated(response.data.user);

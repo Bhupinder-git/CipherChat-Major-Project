@@ -11,7 +11,15 @@ import {
   type AuthedRequest,
 } from "../auth.js";
 import { config } from "../config.js";
-import { AttachmentModel, ConversationModel, MessageModel, ReportModel, SessionModel, UserModel } from "../models.js";
+import {
+  AttachmentModel,
+  ConversationModel,
+  MessageModel,
+  ReportModel,
+  SessionModel,
+  StatusUpdateModel,
+  UserModel,
+} from "../models.js";
 import {
   buildOtpAuthUri,
   generateBase32Secret,
@@ -468,8 +476,12 @@ export function createAccountRouter(deps: {
         .object({
           username: z.string().trim().min(2).max(32).optional(),
           avatar: safeHttpUrlSchema.nullable().optional(),
+          bio: z.string().trim().max(300).nullable().optional(),
         })
-        .refine((value) => value.username !== undefined || value.avatar !== undefined, "No profile changes supplied")
+        .refine(
+          (value) => value.username !== undefined || value.avatar !== undefined || value.bio !== undefined,
+          "No profile changes supplied"
+        )
         .parse(req.body);
 
       const update: Record<string, unknown> = {};
@@ -477,6 +489,8 @@ export function createAccountRouter(deps: {
       if (data.username !== undefined) update.username = data.username;
       if (data.avatar === null) unset.avatar = 1;
       else if (data.avatar !== undefined) update.avatar = data.avatar;
+      if (data.bio === null || data.bio === "") unset.bio = 1;
+      else if (data.bio !== undefined) update.bio = data.bio;
 
       const mongoUpdate: Record<string, unknown> = {};
       if (Object.keys(update).length) mongoUpdate.$set = update;
@@ -501,6 +515,7 @@ export function createAccountRouter(deps: {
           allowDirectMessages: z.enum(["everyone", "shared_groups"]).optional(),
           allowGroupAdds: z.enum(["everyone", "contacts_or_dm"]).optional(),
           searchVisibility: z.enum(["everyone", "contacts", "nobody"]).optional(),
+          statusVisibility: z.enum(["everyone", "contacts", "nobody"]).optional(),
           notificationPreviews: z.boolean().optional(),
         })
         .parse(req.body);
@@ -596,6 +611,8 @@ export function createAccountRouter(deps: {
       }
 
       await SessionModel.deleteMany({ userId: req.userId });
+      const status = await StatusUpdateModel.findOneAndDelete({ userId: req.userId }).lean();
+      if (status?.media?.storageName) await deleteStoredFile(status.media.storageName);
       await UserModel.updateMany(
         { contacts: new mongoose.Types.ObjectId(req.userId) },
         { $pull: { contacts: new mongoose.Types.ObjectId(req.userId) } }

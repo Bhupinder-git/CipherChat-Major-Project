@@ -1,12 +1,21 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import mongoose from "mongoose";
+import { existsSync } from "node:fs";
 import crypto from "node:crypto";
 import { io as clientIo, type Socket } from "socket.io-client";
 import { app, httpServer } from "../src/index.js";
-import { AttachmentModel, ConversationModel, MessageModel, ReportModel, SessionModel, UserModel } from "../src/models.js";
+import {
+  AttachmentModel,
+  ConversationModel,
+  MessageModel,
+  ReportModel,
+  SessionModel,
+  StatusUpdateModel,
+  UserModel,
+} from "../src/models.js";
 import { generateTotpCode } from "../src/security.js";
-import { deleteStoredFile } from "../src/storage.js";
+import { deleteStoredFile, resolveSafeUploadPath } from "../src/storage.js";
 import { CallModel, GroupCallModel } from "@cipherchat-calling/server/integration";
 
 const TEST_MONGO_URI = process.env.TEST_MONGODB_URI ?? "mongodb://127.0.0.1:27017/cipherchat_test";
@@ -46,6 +55,7 @@ describe("CipherChat full-stack backend & Socket.IO integration", () => {
       UserModel.createIndexes(),
       ConversationModel.createIndexes(),
       MessageModel.createIndexes(),
+      StatusUpdateModel.createIndexes(),
       GroupCallModel.createIndexes(),
     ]);
     await new Promise<void>((resolve) => {
@@ -207,10 +217,84 @@ describe("CipherChat full-stack backend & Socket.IO integration", () => {
       }
       await ReportModel.deleteMany({ $or: [{ reporterId: { $in: createdUserIds } }, { targetUserId: { $in: createdUserIds } }] });
       await SessionModel.deleteMany({ userId: { $in: createdUserIds } });
+      const statuses = await StatusUpdateModel.find({ userId: { $in: createdUserIds } }).lean();
+      for (const status of statuses) {
+        if (status.media?.storageName) await deleteStoredFile(status.media.storageName);
+      }
+      await StatusUpdateModel.deleteMany({ userId: { $in: createdUserIds } });
       await UserModel.deleteMany({ _id: { $in: createdUserIds } });
     }
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
     await mongoose.connection.close();
+  });
+
+  it("limits personal image statuses by visibility and replaces uploaded media with text", async () => {
+    const suffix = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const owner = await registerAgent(suffix, "statusOwner");
+    const contact = await registerAgent(suffix, "statusContact");
+    const stranger = await registerAgent(suffix, "statusStranger");
+    await UserModel.updateOne({ _id: owner.user.id }, { $addToSet: { contacts: contact.user.id } });
+    const updatedProfile = await owner.agent.patch("/api/auth/me").send({ bio: "Always exploring" });
+    expect(updatedProfile.body.user.bio).toBe("Always exploring");
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+    const created = await owner.agent
+      .post("/api/statuses")
+      .field("text", "Hello from my story")
+      .attach("files", png, { filename: "story.png", contentType: "image/png" });
+    expect(created.status).toBe(200);
+    expect(created.body.status).toMatchObject({
+      text: "Hello from my story",
+      media: { category: "image", mimeType: "image/png" },
+      isMine: true,
+    });
+    expect(created.body.status.user.bio).toBe("Always exploring");
+    expect(new Date(created.body.status.expiresAt).getTime() - new Date(created.body.status.createdAt).getTime()).toBe(
+      24 * 60 * 60 * 1000
+    );
+
+    expect((await contact.agent.get("/api/statuses")).body.statuses).toHaveLength(1);
+    expect((await stranger.agent.get("/api/statuses")).body.statuses).toHaveLength(0);
+    const mediaUrl = created.body.status.media.url;
+    expect((await stranger.agent.get(mediaUrl)).status).toBe(404);
+
+    await owner.agent.patch("/api/auth/privacy").send({ statusVisibility: "everyone" });
+    const visibleToStranger = await stranger.agent.get("/api/statuses");
+    expect(visibleToStranger.body.statuses[0].media.category).toBe("image");
+    expect((await stranger.agent.get(mediaUrl)).headers["content-type"]).toContain("image/png");
+
+    await owner.agent.patch("/api/auth/privacy").send({ statusVisibility: "nobody" });
+    expect((await stranger.agent.get("/api/statuses")).body.statuses).toHaveLength(0);
+    expect((await stranger.agent.get(mediaUrl)).status).toBe(404);
+
+    const stored = await StatusUpdateModel.findOne({ userId: owner.user.id }).lean();
+    expect(stored?.media?.storageName).toBeTruthy();
+    if (!stored?.media) throw new Error("Uploaded status media was not persisted");
+    const storedPath = resolveSafeUploadPath(stored.media.storageName);
+    expect(existsSync(storedPath)).toBe(true);
+
+    const replaced = await owner.agent.post("/api/statuses").field("text", "Only text now");
+    expect(replaced.status).toBe(200);
+    expect(replaced.body.status).toMatchObject({ text: "Only text now", isMine: true });
+    expect(replaced.body.status.media).toBeUndefined();
+    expect(existsSync(storedPath)).toBe(false);
+    const replacedDoc = await StatusUpdateModel.findOne({ userId: owner.user.id }).lean();
+    expect(replacedDoc?.media).toBeUndefined();
+
+    const mp4 = Buffer.alloc(12);
+    mp4.writeUInt32BE(mp4.length, 0);
+    mp4.write("ftyp", 4, "ascii");
+    const videoStatus = await owner.agent
+      .post("/api/statuses")
+      .field("text", "Video story")
+      .attach("files", mp4, { filename: "story.mp4", contentType: "video/mp4" });
+    expect(videoStatus.body.status.media).toMatchObject({ category: "video", mimeType: "video/mp4" });
+    const videoDoc = await StatusUpdateModel.findOne({ userId: owner.user.id }).lean();
+    if (!videoDoc?.media) throw new Error("Uploaded status video was not persisted");
+    const videoPath = resolveSafeUploadPath(videoDoc.media.storageName);
+    expect(existsSync(videoPath)).toBe(true);
+    await owner.agent.delete("/api/statuses");
+    expect(existsSync(videoPath)).toBe(false);
   });
 
   it("Test Suite A: registration validation, duplicate rejection, login, session rotation, XSS avatar guard, and protected routes", async () => {

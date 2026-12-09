@@ -396,9 +396,14 @@ export function InfoPanel({
                 {isGroup
                   ? `${members.length} members`
                   : isDirectOnline
-                  ? "Active now"
+                  ? "Online"
                   : "Offline"}
               </p>
+              {!isGroup && conversation.participant.bio && (
+                <p className="text-caption-sm text-light-text-secondary dark:text-dark-text-secondary mt-space-1 break-words">
+                  {conversation.participant.bio}
+                </p>
+              )}
               {isGroup && (
                 <p className="text-caption-sm text-light-text-secondary dark:text-dark-text-secondary mt-space-1 break-words">
                   <span className="font-semibold">About</span>

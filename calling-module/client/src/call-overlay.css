@@ -320,6 +320,7 @@
 }
 
 .ring-pulse {
+  border-radius: 50%;
   animation: call-ring-pulse 1.8s ease-out infinite;
 }
 
