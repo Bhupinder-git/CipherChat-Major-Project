@@ -7,25 +7,26 @@ export function CallActivityCard({
   onCallback,
 }: {
   activity: CallActivityDto;
-  onCallback: () => void;
+  onCallback?: () => void;
 }) {
   const media = activity.callType === "AUDIO" ? "audio" : "video";
+  const callType = `${activity.isGroup ? "Group " : ""}${media}`;
   const outcome =
     activity.outcome === "missed"
       ? activity.direction === "incoming"
-        ? `Missed ${media} call`
-        : `${media[0].toUpperCase()}${media.slice(1)} call not answered`
+        ? `Missed ${callType} call`
+        : `${callType[0].toUpperCase()}${callType.slice(1)} call not answered`
       : activity.outcome === "declined"
       ? activity.direction === "incoming"
-        ? `You declined the ${media} call`
-        : `${media[0].toUpperCase()}${media.slice(1)} call declined`
+        ? `You declined the ${callType} call`
+        : `${callType[0].toUpperCase()}${callType.slice(1)} call declined`
       : activity.outcome === "completed"
-      ? `${media[0].toUpperCase()}${media.slice(1)} call`
+      ? `${callType[0].toUpperCase()}${callType.slice(1)} call`
       : activity.outcome === "busy"
-      ? `${media[0].toUpperCase()}${media.slice(1)} call · busy`
+      ? `${callType[0].toUpperCase()}${callType.slice(1)} call · busy`
       : activity.outcome === "cancelled"
-      ? `${media[0].toUpperCase()}${media.slice(1)} call cancelled`
-      : `${media[0].toUpperCase()}${media.slice(1)} call failed`;
+      ? `${callType[0].toUpperCase()}${callType.slice(1)} call cancelled`
+      : `${callType[0].toUpperCase()}${callType.slice(1)} call failed`;
   const duration =
     activity.duration > 0
       ? `${Math.floor(activity.duration / 60)}:${String(activity.duration % 60).padStart(2, "0")}`
@@ -51,19 +52,24 @@ export function CallActivityCard({
             {outcome}
           </p>
           <p className="text-caption-sm text-light-text-tertiary dark:text-dark-text-tertiary">
+            {activity.isGroup && activity.participantCount
+              ? `${activity.participantCount} participants · `
+              : ""}
             {duration ? `${duration} · ` : ""}{formatMessageTime(activity.createdAt)}
           </p>
         </div>
       </div>
-      <button
-        type="button"
-        aria-label={`Call back with ${media}`}
-        title={`Call back with ${media}`}
-        onClick={onCallback}
-        className="ui-icon-btn min-w-12 min-h-12 bg-light-primary/10 dark:bg-white/10 text-light-primary dark:text-dark-on-surface hover:bg-light-primary/20 dark:hover:bg-white/20 shrink-0"
-      >
-        <Phone className="w-5 h-5" aria-hidden="true" />
-      </button>
+      {onCallback && (
+        <button
+          type="button"
+          aria-label={`Call back with ${media}`}
+          title={`Call back with ${media}`}
+          onClick={onCallback}
+          className="ui-icon-btn min-w-12 min-h-12 bg-light-primary/10 dark:bg-white/10 text-light-primary dark:text-dark-on-surface hover:bg-light-primary/20 dark:hover:bg-white/20 shrink-0"
+        >
+          <Phone className="w-5 h-5" aria-hidden="true" />
+        </button>
+      )}
     </article>
   );
 }

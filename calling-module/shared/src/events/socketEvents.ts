@@ -160,14 +160,19 @@ export interface ClientToServerEvents {
     payload: { callId: string },
     ack?: (res: GroupCallAckResponse) => void
   ) => void;
-  [SOCKET_EVENTS.GROUP_CALL_LEAVE]: (payload: { callId: string }) => void;
+  [SOCKET_EVENTS.GROUP_CALL_LEAVE]: (
+    payload: { callId: string },
+    ack?: (res: GroupCallAckResponse) => void
+  ) => void;
   [SOCKET_EVENTS.GROUP_CALL_HAND_RAISE]: (payload: { callId: string; handRaised: boolean }) => void;
   [SOCKET_EVENTS.GROUP_CALL_MEDIA_STATE]: (payload: {
     callId: string;
     micMuted: boolean;
     cameraEnabled: boolean;
     screenSharing?: boolean;
-  }) => void;
+  },
+    ack?: (res: GroupCallAckResponse) => void
+  ) => void;
   [SOCKET_EVENTS.GROUP_CALL_REACTION]: (payload: { callId: string; reaction: GroupCallReaction }) => void;
   [SOCKET_EVENTS.GROUP_CALL_MESSAGE]: (
     payload: { callId: string; text: string },

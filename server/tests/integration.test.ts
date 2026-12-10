@@ -1,15 +1,27 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import mongoose from "mongoose";
+import { existsSync } from "node:fs";
 import crypto from "node:crypto";
 import { io as clientIo, type Socket } from "socket.io-client";
 import { app, httpServer } from "../src/index.js";
-import { AttachmentModel, ConversationModel, MessageModel, ReportModel, SessionModel, UserModel } from "../src/models.js";
+import {
+  AttachmentModel,
+  ConversationModel,
+  MessageModel,
+  ReportModel,
+  SessionModel,
+  StatusUpdateModel,
+  UserModel,
+} from "../src/models.js";
 import { generateTotpCode } from "../src/security.js";
-import { deleteStoredFile } from "../src/storage.js";
-import { CallModel } from "@cipherchat-calling/server/integration";
+import { deleteStoredFile, resolveSafeUploadPath } from "../src/storage.js";
+import { CallModel, GroupCallModel } from "@cipherchat-calling/server/integration";
 
 const TEST_MONGO_URI = process.env.TEST_MONGODB_URI ?? "mongodb://127.0.0.1:27017/cipherchat_test";
+const callingModelConnections = [...new Set([CallModel.db, GroupCallModel.db])].filter(
+  (connection) => connection !== mongoose.connection
+);
 
 let baseUrl = "";
 const createdUserIds: string[] = [];
@@ -17,12 +29,12 @@ const createdUserIds: string[] = [];
 const registerAgent = async (suffix: string, label: string) => {
   const agent = request.agent(app);
   const creds = {
-    username: `int_${label}_${suffix}`,
+    username: `int_${label}_${suffix}`.slice(0, 32),
     email: `int_${label}_${suffix}@example.test`,
     password: "StrongPassword123!",
   };
   const res = await agent.post("/api/auth/register").send(creds);
-  expect(res.status).toBe(201);
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
   expect(res.body.user.passwordHash).toBeUndefined();
   createdUserIds.push(res.body.user.id);
   const setCookie = res.headers["set-cookie"]?.[0] ?? "";
@@ -42,7 +54,18 @@ const waitForEvent = <T = any>(socket: Socket, event: string, timeoutMs = 4000) 
 describe("CipherChat full-stack backend & Socket.IO integration", () => {
   beforeAll(async () => {
     await mongoose.connect(TEST_MONGO_URI);
-    await Promise.all([UserModel.createIndexes(), ConversationModel.createIndexes(), MessageModel.createIndexes()]);
+    await Promise.all(
+      callingModelConnections
+        .filter((connection) => connection.readyState === 0)
+        .map((connection) => connection.openUri(TEST_MONGO_URI))
+    );
+    await Promise.all([
+      UserModel.createIndexes(),
+      ConversationModel.createIndexes(),
+      MessageModel.createIndexes(),
+      StatusUpdateModel.createIndexes(),
+      GroupCallModel.createIndexes(),
+    ]);
     await new Promise<void>((resolve) => {
       httpServer.listen(0, "127.0.0.1", () => {
         const addr = httpServer.address();
@@ -66,60 +89,123 @@ describe("CipherChat full-stack backend & Socket.IO integration", () => {
       reconnection: false,
     });
 
-    it("returns persisted call activity only to members of the matching direct conversation", async () => {
-      const suffix = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-      const a = await registerAgent(suffix, "callsA");
-      const b = await registerAgent(suffix, "callsB");
-      const c = await registerAgent(suffix, "callsC");
-      const directAB = await a.agent.post("/api/conversations/direct").send({ userId: b.user.id });
-      const directAC = await a.agent.post("/api/conversations/direct").send({ userId: c.user.id });
-      expect(directAB.status).toBe(200);
-      expect(directAC.status).toBe(200);
-
-      await CallModel.create([
-        {
-          callId: crypto.randomUUID(),
-          callerId: a.user.id,
-          receiverId: b.user.id,
-          callType: "AUDIO",
-          status: "MISSED",
-          startedAt: new Date(),
-          endedAt: new Date(),
-          duration: 0,
-          endReason: "timeout",
-        },
-        {
-          callId: crypto.randomUUID(),
-          callerId: a.user.id,
-          receiverId: c.user.id,
-          callType: "VIDEO",
-          status: "ENDED",
-          startedAt: new Date(),
-          endedAt: new Date(),
-          duration: 45,
-          endReason: "completed",
-        },
-      ]);
-
-      const visibleToA = await a.agent.get(`/api/conversations/${directAB.body.conversation.id}/call-activities`);
-      expect(visibleToA.status).toBe(200);
-      expect(visibleToA.body.activities).toHaveLength(1);
-      expect(visibleToA.body.activities[0]).toMatchObject({
-        callType: "AUDIO",
-        outcome: "missed",
-        direction: "outgoing",
-        duration: 0,
-      });
-
-      const visibleToB = await b.agent.get(`/api/conversations/${directAB.body.conversation.id}/call-activities`);
-      expect(visibleToB.body.activities[0].direction).toBe("incoming");
-      expect((await c.agent.get(`/api/conversations/${directAB.body.conversation.id}/call-activities`)).status).toBe(403);
-    });
     try {
       await expect(waitForEvent(socket, "connect_error", 2000)).resolves.toBeDefined();
     } finally {
       socket.close();
     }
+  });
+
+  it("returns persisted call activity only to members of the matching direct conversation", async () => {
+    const suffix = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const a = await registerAgent(suffix, "callsA");
+    const b = await registerAgent(suffix, "callsB");
+    const c = await registerAgent(suffix, "callsC");
+    const directAB = await a.agent.post("/api/conversations/direct").send({ userId: b.user.id });
+    const directAC = await a.agent.post("/api/conversations/direct").send({ userId: c.user.id });
+    expect(directAB.status).toBe(200);
+    expect(directAC.status).toBe(200);
+
+    await CallModel.create([
+      {
+        callId: crypto.randomUUID(),
+        callerId: a.user.id,
+        receiverId: b.user.id,
+        callType: "AUDIO",
+        status: "MISSED",
+        startedAt: new Date(),
+        endedAt: new Date(),
+        duration: 0,
+        endReason: "timeout",
+      },
+      {
+        callId: crypto.randomUUID(),
+        callerId: a.user.id,
+        receiverId: c.user.id,
+        callType: "VIDEO",
+        status: "ENDED",
+        startedAt: new Date(),
+        endedAt: new Date(),
+        duration: 45,
+        endReason: "completed",
+      },
+    ]);
+
+    const visibleToA = await a.agent.get(`/api/conversations/${directAB.body.conversation.id}/call-activities`);
+    expect(visibleToA.status).toBe(200);
+    expect(visibleToA.body.activities).toHaveLength(1);
+    expect(visibleToA.body.activities[0]).toMatchObject({
+      callType: "AUDIO",
+      outcome: "missed",
+      direction: "outgoing",
+      duration: 0,
+    });
+
+    const visibleToB = await b.agent.get(`/api/conversations/${directAB.body.conversation.id}/call-activities`);
+    expect(visibleToB.body.activities[0].direction).toBe("incoming");
+    expect((await c.agent.get(`/api/conversations/${directAB.body.conversation.id}/call-activities`)).status).toBe(403);
+  });
+
+  it("returns ended group calls in group conversation activity history", async () => {
+    const suffix = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const a = await registerAgent(suffix, "groupCallsA");
+    const b = await registerAgent(suffix, "groupCallsB");
+    const c = await registerAgent(suffix, "groupCallsC");
+    const outsider = await registerAgent(suffix, "groupCallsOut");
+    const group = await a.agent.post("/api/conversations/group").send({
+      name: "Group call history",
+      memberIds: [b.user.id, c.user.id],
+    });
+    expect(group.status).toBe(201);
+
+    const createdAt = new Date(Date.now() - 90_000);
+    const endedAt = new Date(createdAt.getTime() + 75_000);
+    const callId = crypto.randomUUID();
+    await GroupCallModel.create({
+      callId,
+      conversationId: group.body.conversation.id,
+      callerId: a.user.id,
+      callType: "VIDEO",
+      status: "ENDED",
+      participants: [],
+      participantIds: [a.user.id, b.user.id, c.user.id],
+      messages: [],
+      createdAt,
+      endedAt,
+    });
+
+    const response = await a.agent.get(`/api/conversations/${group.body.conversation.id}/call-activities`);
+    expect(response.status).toBe(200);
+    expect(response.body.activities).toEqual([
+      expect.objectContaining({
+        id: callId,
+        callId,
+        callType: "VIDEO",
+        outcome: "completed",
+        direction: "outgoing",
+        duration: 75,
+        isGroup: true,
+        participantCount: 3,
+      }),
+    ]);
+    expect((await b.agent.get(`/api/conversations/${group.body.conversation.id}/call-activities`)).body.activities[0].direction).toBe("incoming");
+    expect((await outsider.agent.get(`/api/conversations/${group.body.conversation.id}/call-activities`)).status).toBe(403);
+
+    const historyForA = await a.agent.get("/api/calls/history?limit=10");
+    const historyForB = await b.agent.get("/api/calls/history?limit=10");
+    expect(historyForA.body.calls).toEqual([
+      expect.objectContaining({
+        callId,
+        isGroup: true,
+        conversationId: group.body.conversation.id,
+        callType: "VIDEO",
+        status: "ENDED",
+        duration: 75,
+        participantCount: 3,
+      }),
+    ]);
+    expect(historyForB.body.calls[0].callId).toBe(callId);
+    expect((await outsider.agent.get("/api/calls/history?limit=10")).body.calls).toHaveLength(0);
   });
 
   afterAll(async () => {
@@ -130,6 +216,7 @@ describe("CipherChat full-stack backend & Socket.IO integration", () => {
       const convos = await ConversationModel.find({ participants: { $in: createdUserIds } }).select("_id").lean();
       const convoIds = convos.map((c) => c._id);
       if (convoIds.length) {
+        await GroupCallModel.deleteMany({ conversationId: { $in: convoIds.map(String) } });
         const atts = await AttachmentModel.find({ conversationId: { $in: convoIds } }).lean();
         for (const att of atts) await deleteStoredFile(att.storageName);
         await AttachmentModel.deleteMany({ conversationId: { $in: convoIds } });
@@ -138,10 +225,85 @@ describe("CipherChat full-stack backend & Socket.IO integration", () => {
       }
       await ReportModel.deleteMany({ $or: [{ reporterId: { $in: createdUserIds } }, { targetUserId: { $in: createdUserIds } }] });
       await SessionModel.deleteMany({ userId: { $in: createdUserIds } });
+      const statuses = await StatusUpdateModel.find({ userId: { $in: createdUserIds } }).lean();
+      for (const status of statuses) {
+        if (status.media?.storageName) await deleteStoredFile(status.media.storageName);
+      }
+      await StatusUpdateModel.deleteMany({ userId: { $in: createdUserIds } });
       await UserModel.deleteMany({ _id: { $in: createdUserIds } });
     }
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    await Promise.all(callingModelConnections.map((connection) => connection.close()));
     await mongoose.connection.close();
+  });
+
+  it("limits personal image statuses by visibility and replaces uploaded media with text", async () => {
+    const suffix = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const owner = await registerAgent(suffix, "statusOwner");
+    const contact = await registerAgent(suffix, "statusContact");
+    const stranger = await registerAgent(suffix, "statusStranger");
+    await UserModel.updateOne({ _id: owner.user.id }, { $addToSet: { contacts: contact.user.id } });
+    const updatedProfile = await owner.agent.patch("/api/auth/me").send({ bio: "Always exploring" });
+    expect(updatedProfile.body.user.bio).toBe("Always exploring");
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+    const created = await owner.agent
+      .post("/api/statuses")
+      .field("text", "Hello from my story")
+      .attach("files", png, { filename: "story.png", contentType: "image/png" });
+    expect(created.status).toBe(200);
+    expect(created.body.status).toMatchObject({
+      text: "Hello from my story",
+      media: { category: "image", mimeType: "image/png" },
+      isMine: true,
+    });
+    expect(created.body.status.user.bio).toBe("Always exploring");
+    expect(new Date(created.body.status.expiresAt).getTime() - new Date(created.body.status.createdAt).getTime()).toBe(
+      24 * 60 * 60 * 1000
+    );
+
+    expect((await contact.agent.get("/api/statuses")).body.statuses).toHaveLength(1);
+    expect((await stranger.agent.get("/api/statuses")).body.statuses).toHaveLength(0);
+    const mediaUrl = created.body.status.media.url;
+    expect((await stranger.agent.get(mediaUrl)).status).toBe(404);
+
+    await owner.agent.patch("/api/auth/privacy").send({ statusVisibility: "everyone" });
+    const visibleToStranger = await stranger.agent.get("/api/statuses");
+    expect(visibleToStranger.body.statuses[0].media.category).toBe("image");
+    expect((await stranger.agent.get(mediaUrl)).headers["content-type"]).toContain("image/png");
+
+    await owner.agent.patch("/api/auth/privacy").send({ statusVisibility: "nobody" });
+    expect((await stranger.agent.get("/api/statuses")).body.statuses).toHaveLength(0);
+    expect((await stranger.agent.get(mediaUrl)).status).toBe(404);
+
+    const stored = await StatusUpdateModel.findOne({ userId: owner.user.id }).lean();
+    expect(stored?.media?.storageName).toBeTruthy();
+    if (!stored?.media) throw new Error("Uploaded status media was not persisted");
+    const storedPath = resolveSafeUploadPath(stored.media.storageName);
+    expect(existsSync(storedPath)).toBe(true);
+
+    const replaced = await owner.agent.post("/api/statuses").field("text", "Only text now");
+    expect(replaced.status).toBe(200);
+    expect(replaced.body.status).toMatchObject({ text: "Only text now", isMine: true });
+    expect(replaced.body.status.media).toBeUndefined();
+    expect(existsSync(storedPath)).toBe(false);
+    const replacedDoc = await StatusUpdateModel.findOne({ userId: owner.user.id }).lean();
+    expect(replacedDoc?.media).toBeUndefined();
+
+    const mp4 = Buffer.alloc(12);
+    mp4.writeUInt32BE(mp4.length, 0);
+    mp4.write("ftyp", 4, "ascii");
+    const videoStatus = await owner.agent
+      .post("/api/statuses")
+      .field("text", "Video story")
+      .attach("files", mp4, { filename: "story.mp4", contentType: "video/mp4" });
+    expect(videoStatus.body.status.media).toMatchObject({ category: "video", mimeType: "video/mp4" });
+    const videoDoc = await StatusUpdateModel.findOne({ userId: owner.user.id }).lean();
+    if (!videoDoc?.media) throw new Error("Uploaded status video was not persisted");
+    const videoPath = resolveSafeUploadPath(videoDoc.media.storageName);
+    expect(existsSync(videoPath)).toBe(true);
+    await owner.agent.delete("/api/statuses");
+    expect(existsSync(videoPath)).toBe(false);
   });
 
   it("Test Suite A: registration validation, duplicate rejection, login, session rotation, XSS avatar guard, and protected routes", async () => {
@@ -301,11 +463,14 @@ describe("CipherChat full-stack backend & Socket.IO integration", () => {
     // Create group with A (admin), B, C
     const created = await a.agent.post("/api/conversations/group").send({
       name: "Core Team",
+      description: "Core team about text",
       memberIds: [b.user.id, c.user.id],
     });
     expect(created.status).toBe(201);
     const groupId = created.body.conversation.id;
     expect(created.body.conversation.creatorId).toBe(a.user.id);
+    expect(created.body.conversation.description).toBe("Core team about text");
+    expect(created.body.conversation.adminIds).toContain(a.user.id);
 
     // Group messaging by A and B
     const gm1 = await a.agent.post(`/api/conversations/${groupId}/messages`).send({ text: "Hello team" });
@@ -321,6 +486,20 @@ describe("CipherChat full-stack backend & Socket.IO integration", () => {
     expect((await b.agent.post(`/api/conversations/${groupId}/participants`).send({ userIds: [d.user.id] })).status).toBe(403);
     expect((await b.agent.delete(`/api/conversations/${groupId}/participants/${c.user.id}`)).status).toBe(403);
     expect((await b.agent.delete(`/api/conversations/${groupId}`)).status).toBe(403);
+
+    // Admin A promotes B; B can manage the group until A revokes the role.
+    expect((await a.agent.put(`/api/conversations/${groupId}/admins/${d.user.id}`).send({ isAdmin: true })).status).toBe(404);
+    const promotedB = await a.agent.put(`/api/conversations/${groupId}/admins/${b.user.id}`).send({ isAdmin: true });
+    expect(promotedB.status).toBe(200);
+    expect(promotedB.body.conversation.adminIds).toContain(b.user.id);
+    const bUpdatesAbout = await b.agent
+      .patch(`/api/conversations/${groupId}/group`)
+      .send({ description: "Updated group About" });
+    expect(bUpdatesAbout.status).toBe(200);
+    expect(bUpdatesAbout.body.conversation.description).toBe("Updated group About");
+    expect((await a.agent.put(`/api/conversations/${groupId}/admins/${a.user.id}`).send({ isAdmin: false })).status).toBe(400);
+    expect((await a.agent.put(`/api/conversations/${groupId}/admins/${b.user.id}`).send({ isAdmin: false })).status).toBe(200);
+    expect((await b.agent.patch(`/api/conversations/${groupId}/group`).send({ name: "No longer admin" })).status).toBe(403);
 
     // Admin renames group, adds D, removes C
     const renamed = await a.agent.patch(`/api/conversations/${groupId}/group`).send({ name: "Renamed Team" });
@@ -347,6 +526,112 @@ describe("CipherChat full-stack backend & Socket.IO integration", () => {
     const delGroup = await a.agent.delete(`/api/conversations/${groupId}`);
     expect(delGroup.status).toBe(200);
     expect((await d.agent.get(`/api/conversations/${groupId}/messages`)).status).toBe(403);
+  });
+
+  it("saves contacts and respects search visibility", async () => {
+    const suffix = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const a = await registerAgent(suffix, "contactsA");
+    const b = await registerAgent(suffix, "contactsB");
+    const c = await registerAgent(suffix, "contactsC");
+
+    await b.agent.patch("/api/auth/privacy").send({
+      searchVisibility: "contacts",
+      allowGroupAdds: "contacts_or_dm",
+    });
+    const hiddenFromA = await a.agent.get(`/api/users?query=${encodeURIComponent(b.user.username)}`);
+    expect(hiddenFromA.body.users.some((u: any) => u.id === b.user.id)).toBe(false);
+    expect((await a.agent.post(`/api/contacts/${b.user.id}`)).status).toBe(403);
+    expect(
+      (await a.agent.post("/api/conversations/group").send({ name: "Restricted", memberIds: [b.user.id] })).status
+    ).toBe(403);
+
+    expect((await b.agent.post(`/api/contacts/${a.user.id}`)).status).toBe(200);
+    expect(
+      (await a.agent.post("/api/conversations/group").send({ name: "Contacts allowed", memberIds: [b.user.id] })).status
+    ).toBe(201);
+    const visibleToA = await a.agent.get(`/api/users?query=${encodeURIComponent(b.user.username)}`);
+    expect(visibleToA.body.users.some((u: any) => u.id === b.user.id)).toBe(true);
+
+    const saved = await a.agent.post(`/api/contacts/${b.user.id}`);
+    expect(saved.status).toBe(200);
+    expect(saved.body.contact.id).toBe(b.user.id);
+    expect((await a.agent.get("/api/contacts")).body.contacts.map((u: any) => u.id)).toContain(b.user.id);
+
+    await b.agent.patch("/api/auth/privacy").send({ searchVisibility: "nobody" });
+    expect((await c.agent.get(`/api/users?query=${encodeURIComponent(b.user.username)}`)).body.users).toHaveLength(0);
+    expect((await c.agent.post(`/api/contacts/${b.user.id}`)).status).toBe(403);
+    expect((await a.agent.delete(`/api/contacts/${b.user.id}`)).body.ok).toBe(true);
+    expect((await a.agent.get("/api/contacts")).body.contacts).toHaveLength(0);
+  });
+
+  it("enforces reciprocal blocks and group-add privacy on invite joins and approvals", async () => {
+    const suffix = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const admin = await registerAgent(suffix, "gpAdmin");
+    const member = await registerAgent(suffix, "gpMember");
+    const restricted = await registerAgent(suffix, "gpRestrict");
+    const blocked = await registerAgent(suffix, "gpBlocked");
+    const valid = await registerAgent(suffix, "gpValid");
+
+    const directGroup = await admin.agent.post("/api/conversations/group").send({
+      name: "Invite authorization",
+      memberIds: [member.user.id],
+    });
+    expect(directGroup.status).toBe(201);
+    const directInvite = await admin.agent.post(`/api/conversations/${directGroup.body.conversation.id}/invite`).send({});
+    expect(directInvite.status).toBe(200);
+
+    await restricted.agent.patch("/api/auth/privacy").send({ allowGroupAdds: "contacts_or_dm" });
+    expect((await restricted.agent.post(`/api/conversations/join/${directInvite.body.inviteCode}`).send({})).status).toBe(403);
+
+    expect((await admin.agent.post(`/api/users/${blocked.user.id}/block`).send({})).status).toBe(200);
+    expect((await blocked.agent.post(`/api/conversations/join/${directInvite.body.inviteCode}`).send({})).status).toBe(403);
+    expect((await admin.agent.delete(`/api/users/${blocked.user.id}/block`).send({})).status).toBe(200);
+    expect((await blocked.agent.post(`/api/users/${admin.user.id}/block`).send({})).status).toBe(200);
+    expect((await blocked.agent.post(`/api/conversations/join/${directInvite.body.inviteCode}`).send({})).status).toBe(403);
+    expect((await blocked.agent.delete(`/api/users/${admin.user.id}/block`).send({})).status).toBe(200);
+
+    const validJoinResponse = await valid.agent.post(`/api/conversations/join/${directInvite.body.inviteCode}`).send({});
+    expect(validJoinResponse.status).toBe(200);
+    expect(validJoinResponse.body.joined).toBe(true);
+
+    const approvalGroup = await admin.agent.post("/api/conversations/group").send({
+      name: "Approval authorization",
+      memberIds: [member.user.id],
+    });
+    expect(approvalGroup.status).toBe(201);
+    const approvalGroupId = approvalGroup.body.conversation.id;
+    expect((await admin.agent.patch(`/api/conversations/${approvalGroupId}/group`).send({
+      inviteJoinApproval: true,
+    })).status).toBe(200);
+    const approvalInvite = await admin.agent.post(`/api/conversations/${approvalGroupId}/invite`).send({});
+    expect(approvalInvite.status).toBe(200);
+
+    await restricted.agent.patch("/api/auth/privacy").send({ allowGroupAdds: "everyone" });
+    const changedPrivacyRequest = await restricted.agent
+      .post(`/api/conversations/join/${approvalInvite.body.inviteCode}`)
+      .send({});
+    expect(changedPrivacyRequest.body.pendingApproval).toBe(true);
+    await restricted.agent.patch("/api/auth/privacy").send({ allowGroupAdds: "contacts_or_dm" });
+    expect((await admin.agent.post(`/api/conversations/${approvalGroupId}/requests/${restricted.user.id}`)
+      .send({ approve: true })).status).toBe(403);
+
+    const blockedApprovalRequest = await blocked.agent
+      .post(`/api/conversations/join/${approvalInvite.body.inviteCode}`)
+      .send({});
+    expect(blockedApprovalRequest.body.pendingApproval).toBe(true);
+    expect((await admin.agent.post(`/api/users/${blocked.user.id}/block`).send({})).status).toBe(200);
+    expect((await admin.agent.post(`/api/conversations/${approvalGroupId}/requests/${blocked.user.id}`)
+      .send({ approve: true })).status).toBe(403);
+
+    const validApprovalRequest = await valid.agent
+      .post(`/api/conversations/join/${approvalInvite.body.inviteCode}`)
+      .send({});
+    expect(validApprovalRequest.body.pendingApproval).toBe(true);
+    const approved = await admin.agent
+      .post(`/api/conversations/${approvalGroupId}/requests/${valid.user.id}`)
+      .send({ approve: true });
+    expect(approved.status).toBe(200);
+    expect(approved.body.approved).toBe(true);
   });
 
   it("Test Suite E: Ghost Mode atomic one-time retrieval, concurrency safety, expiry, and unauthorized access prevention", async () => {

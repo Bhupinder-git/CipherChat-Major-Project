@@ -18,6 +18,8 @@ export type CallActivityDto = {
   direction: "incoming" | "outgoing";
   duration: number;
   createdAt: string;
+  isGroup?: boolean;
+  participantCount?: number;
 };
 
 export type AttachmentCategory = "image" | "video" | "document" | "audio";
@@ -80,6 +82,8 @@ export type PrivacySettings = {
   readReceipts: boolean;
   allowDirectMessages: "everyone" | "shared_groups";
   allowGroupAdds: "everyone" | "contacts_or_dm";
+  searchVisibility: "everyone" | "contacts" | "nobody";
+  statusVisibility: "everyone" | "contacts" | "nobody";
   notificationPreviews: boolean;
 };
 
@@ -104,12 +108,27 @@ export type PublicUser = {
   username: string;
   email?: string;
   avatar?: string;
+  bio?: string;
   online?: boolean;
   emailVerified?: boolean;
   twoFactorEnabled?: boolean;
   appLockEnabled?: boolean;
   autoLockMinutes?: number;
   privacy?: PrivacySettings;
+};
+
+export type StatusUpdateDto = {
+  id: string;
+  user: PublicUser;
+  text: string;
+  media?: {
+    url: string;
+    mimeType: string;
+    category: "image" | "video";
+  };
+  createdAt: string;
+  expiresAt: string;
+  isMine: boolean;
 };
 
 export type ConversationSummary = {
@@ -121,6 +140,7 @@ export type ConversationSummary = {
   participant: PublicUser;
   participants?: PublicUser[];
   creatorId?: string;
+  adminIds?: string[];
   lastMessage?: MessageDto;
   unreadCount?: number;
   pinned?: boolean;

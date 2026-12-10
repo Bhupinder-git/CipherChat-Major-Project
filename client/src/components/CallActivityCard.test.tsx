@@ -56,4 +56,24 @@ describe("CallActivityCard", () => {
     );
     expect(markup).toContain("You declined the audio call");
   });
+
+  it("labels group calls with the participant count and no misleading callback", () => {
+    const markup = renderToStaticMarkup(
+      <CallActivityCard
+        activity={{
+          ...missedCall,
+          callType: "VIDEO",
+          outcome: "completed",
+          isGroup: true,
+          participantCount: 3,
+          duration: 65,
+        }}
+      />
+    );
+
+    expect(markup).toContain("Group video call");
+    expect(markup).toContain("3 participants");
+    expect(markup).toContain("1:05");
+    expect(markup).not.toContain("Call back with");
+  });
 });

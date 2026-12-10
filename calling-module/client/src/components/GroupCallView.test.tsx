@@ -14,6 +14,7 @@ describe("GroupCallView", () => {
       callType: "VIDEO",
       status: "ACTIVE",
       createdAt: new Date().toISOString(),
+      participantIds: ["user-1", "user-2", "user-3", "user-4"],
       participants: ["user-1", "user-2", "user-3", "user-4"].map((id) => ({
         id,
         displayName: id,

@@ -27,7 +27,11 @@ export interface GroupCallRepository {
   findById(callId: string): Promise<GroupCallRecord | null>;
   findActiveByConversation(conversationId: string): Promise<GroupCallRecord | null>;
   create(call: GroupCallRecord): Promise<GroupCallRecord>;
-  addParticipant(callId: string, participant: GroupCallParticipant): Promise<GroupCallRecord | null>;
+  addParticipant(
+    callId: string,
+    participant: GroupCallParticipant,
+    callerId: string
+  ): Promise<GroupCallRecord | null>;
   removeParticipant(callId: string, userId: string): Promise<GroupCallRecord | null>;
   setHandRaised(callId: string, userId: string, handRaised: boolean): Promise<GroupCallRecord | null>;
   setMediaState(
@@ -55,7 +59,7 @@ export class MongoGroupCallRepository implements GroupCallRepository {
     return toGroupCallRecord(doc.toObject());
   }
 
-  async addParticipant(callId: string, participant: GroupCallParticipant) {
+  async addParticipant(callId: string, participant: GroupCallParticipant, callerId: string) {
     const doc = await GroupCallModel.findOneAndUpdate(
       {
         callId,
@@ -63,7 +67,10 @@ export class MongoGroupCallRepository implements GroupCallRepository {
         "participants.id": { $ne: participant.id },
         $expr: { $lt: [{ $size: "$participants" }, MAX_GROUP_CALL_PARTICIPANTS] },
       },
-      { $push: { participants: participant } },
+      {
+        $push: { participants: participant },
+        $addToSet: { participantIds: { $each: [callerId, participant.id] } },
+      },
       { new: true }
     ).lean();
     return doc ? toGroupCallRecord(doc) : null;
@@ -172,6 +179,7 @@ export class GroupCallService {
         callType,
         status: "ACTIVE",
         participants: [participant],
+        participantIds: [caller.id],
         messages: [],
         createdAt: new Date().toISOString(),
       });
@@ -208,13 +216,17 @@ export class GroupCallService {
         409
       );
     }
-    const updated = await this.repository.addParticipant(callId, {
-      ...profile,
-      handRaised: false,
-      micMuted: false,
-      cameraEnabled: call.callType === "VIDEO",
-      screenSharing: false,
-    });
+    const updated = await this.repository.addParticipant(
+      callId,
+      {
+        ...profile,
+        handRaised: false,
+        micMuted: false,
+        cameraEnabled: call.callType === "VIDEO",
+        screenSharing: false,
+      },
+      call.callerId
+    );
     if (updated) return updated;
     const latest = await this.repository.findById(callId);
     if (!latest || latest.status !== "ACTIVE") {
@@ -246,7 +258,10 @@ export class GroupCallService {
   }
 
   async setMediaState(callId: string, userId: string, mediaState: { micMuted: boolean; cameraEnabled: boolean; screenSharing?: boolean }) {
-    await this.requireCallParticipant(callId, userId);
+    const call = await this.requireCallParticipant(callId, userId);
+    if (call.callType === "AUDIO" && mediaState.cameraEnabled && !mediaState.screenSharing) {
+      throw new GroupCallServiceError("Audio calls do not support video", "INVALID_STATE", 400);
+    }
     const updated = await this.repository.setMediaState(callId, userId, mediaState);
     if (!updated) throw new GroupCallServiceError("Group call has ended", "INVALID_STATE", 409);
     return updated;

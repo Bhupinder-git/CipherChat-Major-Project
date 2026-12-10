@@ -124,9 +124,13 @@ export class GroupCallManager {
       const call = this.snapshot.call;
       if (call) {
         this.joinedCallIds.delete(call.callId);
-        this.reset();
-        this.requestedConversations.add(call.conversationId);
-        this.setSnapshot({ error: "Signalling disconnected. Rejoin when connection returns." });
+        for (const pc of this.peerConnections.values()) pc.close();
+        this.peerConnections.clear();
+        this.pendingIceCandidates.clear();
+        this.setSnapshot({
+          remoteStreams: {},
+          error: "Signalling disconnected. Reconnecting…",
+        });
       }
     });
     this.listen(SOCKET_EVENTS.GROUP_CALL_INVITE, (invite) => {
@@ -159,8 +163,13 @@ export class GroupCallManager {
       error: "Could not connect to call signalling. Check your connection.",
     }));
     this.listen("connect", () => {
-      this.setSnapshot({ signalingConnected: true, error: null });
-      for (const conversationId of this.requestedConversations) void this.findActive(conversationId);
+      this.setSnapshot({ signalingConnected: true });
+      if (this.snapshot.call) {
+        void this.rejoinAfterReconnect();
+      } else {
+        this.setSnapshot({ error: null });
+        for (const conversationId of this.requestedConversations) void this.findActive(conversationId);
+      }
     });
     this.setSnapshot({ signalingConnected: Boolean(this.socket.connected) });
     this.ownsSocket = ownsSocket;
@@ -227,7 +236,13 @@ export class GroupCallManager {
   leave() {
     const callId = this.snapshot.call?.callId;
     if (this.snapshot.call) this.requestedConversations.delete(this.snapshot.call.conversationId);
-    if (callId) this.socket?.emit(SOCKET_EVENTS.GROUP_CALL_LEAVE, { callId });
+    if (callId && this.socket?.connected) {
+      this.socket.emit(SOCKET_EVENTS.GROUP_CALL_LEAVE, { callId }, (response) => {
+        if (response.ok) this.reset();
+        else this.setSnapshot({ error: response.error ?? "Could not leave the group call" });
+      });
+      return;
+    }
     this.reset();
   }
 
@@ -521,12 +536,15 @@ export class GroupCallManager {
     screenSharing = this.snapshot.screenSharing
   ) {
     const callId = this.snapshot.call?.callId;
-    if (callId) this.socket?.emit(SOCKET_EVENTS.GROUP_CALL_MEDIA_STATE, {
-      callId,
-      micMuted,
-      cameraEnabled,
-      screenSharing,
-    });
+    if (callId) {
+      this.socket?.emit(
+        SOCKET_EVENTS.GROUP_CALL_MEDIA_STATE,
+        { callId, micMuted, cameraEnabled, screenSharing },
+        (response) => {
+          if (!response.ok) this.setSnapshot({ error: response.error ?? "Could not update call controls" });
+        }
+      );
+    }
   }
 
   private async loadIceConfig() {
@@ -545,7 +563,8 @@ export class GroupCallManager {
       | typeof SOCKET_EVENTS.GROUP_CALL_START
       | typeof SOCKET_EVENTS.GROUP_CALL_FIND_ACTIVE
       | typeof SOCKET_EVENTS.GROUP_CALL_JOIN
-      | typeof SOCKET_EVENTS.GROUP_CALL_MESSAGE,
+      | typeof SOCKET_EVENTS.GROUP_CALL_MESSAGE
+      | typeof SOCKET_EVENTS.GROUP_CALL_MEDIA_STATE,
     payload: unknown
   ): Promise<{ ok: boolean; call?: GroupCallRecord; error?: string }> {
     if (!this.socket?.connected) return Promise.resolve({ ok: false, error: "Signalling is disconnected" });
@@ -553,10 +572,11 @@ export class GroupCallManager {
   }
 
   private applyCallUpdate(call: GroupCallRecord) {
-    if (call.status === "ENDED" || !call.participants.some((p) => p.id === this.adapter.user.id)) {
+    if (call.status === "ENDED") {
       this.reset();
       return;
     }
+    if (!call.participants.some((p) => p.id === this.adapter.user.id)) return;
     const activeIds = new Set(call.participants.map((p) => p.id));
     for (const [userId, pc] of this.peerConnections) {
       if (!activeIds.has(userId)) {
@@ -569,6 +589,24 @@ export class GroupCallManager {
       Object.entries(this.snapshot.remoteStreams).filter(([userId]) => activeIds.has(userId))
     );
     this.setSnapshot({ call, remoteStreams });
+  }
+
+  private async rejoinAfterReconnect() {
+    const call = this.snapshot.call;
+    if (!call || !this.socket?.connected) return;
+
+    const response = await this.emitAck(SOCKET_EVENTS.GROUP_CALL_JOIN, { callId: call.callId });
+    if (!response.ok || !response.call) {
+      this.reset();
+      this.setSnapshot({ error: response.error ?? "Could not rejoin the group call" });
+      return;
+    }
+
+    this.joinedCallIds.add(call.callId);
+    this.setSnapshot({ call: response.call, invite: null, remoteStreams: {}, error: null });
+    for (const participant of response.call.participants) {
+      if (participant.id !== this.adapter.user.id) void this.createOffer(call.callId, participant.id);
+    }
   }
 
   private createPeer(callId: string, userId: string) {

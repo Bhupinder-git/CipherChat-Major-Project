@@ -22,6 +22,7 @@ export interface GroupCallRecord {
   callType: CallType;
   status: "ACTIVE" | "ENDED";
   participants: GroupCallParticipant[];
+  participantIds: string[];
   messages: GroupCallMessage[];
   createdAt: string;
   endedAt?: string;

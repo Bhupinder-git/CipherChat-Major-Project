@@ -12,7 +12,7 @@ export function MobileBottomNav({
   const items: Array<{ key: AppSection; label: string; Icon: typeof MessageCircle }> = [
     { key: "chats", label: "Chats", Icon: MessageCircle },
     { key: "calls", label: "Calls", Icon: Phone },
-    { key: "contacts", label: "People", Icon: Search },
+    { key: "contacts", label: "Contacts", Icon: Search },
     { key: "groups", label: "Groups", Icon: Users },
     { key: "settings", label: "Settings", Icon: Settings },
   ];

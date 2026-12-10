@@ -11,7 +11,15 @@ import {
   type AuthedRequest,
 } from "../auth.js";
 import { config } from "../config.js";
-import { AttachmentModel, ConversationModel, MessageModel, ReportModel, SessionModel, UserModel } from "../models.js";
+import {
+  AttachmentModel,
+  ConversationModel,
+  MessageModel,
+  ReportModel,
+  SessionModel,
+  StatusUpdateModel,
+  UserModel,
+} from "../models.js";
 import {
   buildOtpAuthUri,
   generateBase32Secret,
@@ -468,8 +476,12 @@ export function createAccountRouter(deps: {
         .object({
           username: z.string().trim().min(2).max(32).optional(),
           avatar: safeHttpUrlSchema.nullable().optional(),
+          bio: z.string().trim().max(300).nullable().optional(),
         })
-        .refine((value) => value.username !== undefined || value.avatar !== undefined, "No profile changes supplied")
+        .refine(
+          (value) => value.username !== undefined || value.avatar !== undefined || value.bio !== undefined,
+          "No profile changes supplied"
+        )
         .parse(req.body);
 
       const update: Record<string, unknown> = {};
@@ -477,6 +489,8 @@ export function createAccountRouter(deps: {
       if (data.username !== undefined) update.username = data.username;
       if (data.avatar === null) unset.avatar = 1;
       else if (data.avatar !== undefined) update.avatar = data.avatar;
+      if (data.bio === null || data.bio === "") unset.bio = 1;
+      else if (data.bio !== undefined) update.bio = data.bio;
 
       const mongoUpdate: Record<string, unknown> = {};
       if (Object.keys(update).length) mongoUpdate.$set = update;
@@ -500,6 +514,8 @@ export function createAccountRouter(deps: {
           readReceipts: z.boolean().optional(),
           allowDirectMessages: z.enum(["everyone", "shared_groups"]).optional(),
           allowGroupAdds: z.enum(["everyone", "contacts_or_dm"]).optional(),
+          searchVisibility: z.enum(["everyone", "contacts", "nobody"]).optional(),
+          statusVisibility: z.enum(["everyone", "contacts", "nobody"]).optional(),
           notificationPreviews: z.boolean().optional(),
         })
         .parse(req.body);
@@ -573,6 +589,7 @@ export function createAccountRouter(deps: {
       const groups = await ConversationModel.find({ participants: req.userId, type: "group" });
       for (const g of groups) {
         g.participants = g.participants.filter((p) => String(p) !== req.userId);
+        const remainingAdmins = (g.adminIds ?? []).filter((id) => String(id) !== req.userId);
         if (g.participants.length === 0) {
           const atts = await AttachmentModel.find({ conversationId: g._id }).lean();
           for (const att of atts) await deleteStoredFile(att.storageName);
@@ -580,13 +597,26 @@ export function createAccountRouter(deps: {
           await MessageModel.deleteMany({ conversationId: g._id });
           await ConversationModel.deleteOne({ _id: g._id });
         } else {
-          if (String(g.creatorId) === req.userId) g.creatorId = g.participants[0];
+          if (String(g.creatorId) === req.userId) {
+            const remainingIds = g.participants.map(String);
+            const nextCreatorId = remainingAdmins.map(String).find((id) => remainingIds.includes(id)) ?? remainingIds[0];
+            g.creatorId = new mongoose.Types.ObjectId(nextCreatorId);
+            g.adminIds = remainingAdmins.filter((id) => String(id) !== nextCreatorId);
+          } else {
+            g.adminIds = remainingAdmins;
+          }
           await g.save();
           emitToConversation(g, "conversation:updated", { conversationId: String(g._id) });
         }
       }
 
       await SessionModel.deleteMany({ userId: req.userId });
+      const status = await StatusUpdateModel.findOneAndDelete({ userId: req.userId }).lean();
+      if (status?.media?.storageName) await deleteStoredFile(status.media.storageName);
+      await UserModel.updateMany(
+        { contacts: new mongoose.Types.ObjectId(req.userId) },
+        { $pull: { contacts: new mongoose.Types.ObjectId(req.userId) } }
+      );
       await UserModel.deleteOne({ _id: req.userId });
       io.in(`user:${req.userId}`).disconnectSockets(true);
       res.clearCookie("cipherchat_token", { path: "/" });

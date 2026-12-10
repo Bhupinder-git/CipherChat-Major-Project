@@ -271,11 +271,11 @@ export function Sidebar({
 
           <nav
             aria-label="Workspace sections"
-            className="hidden md:grid grid-cols-2 gap-1 rounded-input bg-black/5 dark:bg-white/5 p-1 shrink-0"
+            className="hidden md:grid grid-cols-3 gap-1 rounded-input bg-black/5 dark:bg-white/5 p-1 shrink-0"
           >
-            {(["chats", "calls"] as const).map((item) => {
+            {(["chats", "calls", "contacts"] as const).map((item) => {
               const active = section === item;
-              const Icon = item === "chats" ? MessageSquare : Phone;
+              const Icon = item === "chats" ? MessageSquare : item === "calls" ? Phone : Search;
               return (
                 <button
                   key={item}
@@ -289,7 +289,7 @@ export function Sidebar({
                   }`}
                 >
                   <Icon className="w-4 h-4" aria-hidden="true" />
-                  <span>{item === "chats" ? "Chats" : "Calls"}</span>
+                  <span>{item === "chats" ? "Chats" : item === "calls" ? "Calls" : "People"}</span>
                 </button>
               );
             })}

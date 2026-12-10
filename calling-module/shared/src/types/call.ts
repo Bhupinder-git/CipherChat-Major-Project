@@ -63,9 +63,27 @@ export interface CallRecord {
   heldBy?: string;
   caller?: CallParticipantProfile;
   receiver?: CallParticipantProfile;
+  isGroup?: false;
   createdAt: string;
   updatedAt: string;
 }
+
+export interface GroupCallHistoryRecord {
+  callId: string;
+  callerId: string;
+  callType: CallType;
+  status: "ENDED";
+  startedAt: string;
+  endedAt: string;
+  duration: number;
+  createdAt: string;
+  updatedAt: string;
+  isGroup: true;
+  conversationId: string;
+  participantCount: number;
+}
+
+export type CallHistoryRecord = CallRecord | GroupCallHistoryRecord;
 
 export interface IceServerConfig {
   urls: string | string[];
@@ -80,7 +98,7 @@ export interface IceConfigResponse {
 }
 
 export interface PaginatedCallHistoryResponse {
-  calls: CallRecord[];
+  calls: CallHistoryRecord[];
   page: number;
   limit: number;
   total: number;

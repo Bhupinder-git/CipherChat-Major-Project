@@ -10,22 +10,103 @@ import {
   PhoneMissed,
   Video,
 } from "lucide-react";
-import type { CallParticipantProfile, CallRecord, CallStatus, CallType } from "@cipherchat-calling/shared";
+import type {
+  CallHistoryRecord,
+  CallParticipantProfile,
+  CallRecord,
+  CallStatus,
+  CallType,
+  GroupCallHistoryRecord,
+} from "@cipherchat-calling/shared";
 import { useCalling } from "../contexts/CallContext";
 import { extractApiError, formatCallDuration, formatCallTimestamp } from "../utils/formatters";
 import { AvatarBadge } from "./AvatarBadge";
 
 type FilterKind = "ALL" | "AUDIO" | "VIDEO" | "MISSED";
 
+export function GroupCallHistoryRow({
+  call,
+  currentUserId,
+  disabled,
+  onStart,
+}: {
+  call: GroupCallHistoryRecord;
+  currentUserId: string;
+  disabled: boolean;
+  onStart: (call: GroupCallHistoryRecord) => void;
+}) {
+  const isOutgoing = call.callerId === currentUserId;
+  const Icon = call.callType === "VIDEO" ? Video : Phone;
+
+  return (
+    <div className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex items-center gap-3 min-w-0">
+        <AvatarBadge name="Group call" size="sm" />
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-semibold text-light-on-surface dark:text-dark-on-surface truncate">
+              Group call · {call.participantCount} participant{call.participantCount === 1 ? "" : "s"}
+            </span>
+            <span className="text-[11px] px-2 py-0.5 rounded-full font-medium bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+              Completed
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-light-text-tertiary dark:text-dark-text-tertiary mt-0.5">
+            <span className="inline-flex items-center gap-1">
+              {isOutgoing ? (
+                <ArrowUpRight className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+              ) : (
+                <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+              )}
+              {isOutgoing ? "Outgoing" : "Incoming"} · {call.callType}
+            </span>
+            <span>·</span>
+            <span>{formatCallTimestamp(call.startedAt)}</span>
+            {call.duration > 0 && (
+              <>
+                <span>·</span>
+                <span className="inline-flex items-center gap-1 tabular-nums">
+                  <Clock className="w-3 h-3" aria-hidden="true" />
+                  {formatCallDuration(call.duration)}
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+      <div className="flex items-center justify-end gap-1.5 shrink-0">
+        <button
+          type="button"
+          aria-label={`Start ${call.callType.toLowerCase()} group call`}
+          disabled={disabled}
+          onClick={() => onStart(call)}
+          className="w-10 h-10 rounded-input glass-pill hover:bg-light-primary/10 dark:hover:bg-white/10 inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary disabled:opacity-40"
+        >
+          <Icon className="w-4 h-4" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function CallHistoryView() {
-  const { currentUser, apiService, startAudioCall, startVideoCall, callState } = useCalling();
+  const {
+    currentUser,
+    apiService,
+    startAudioCall,
+    startVideoCall,
+    callState,
+    groupCall,
+    groupCallManager,
+  } = useCalling();
   const [filter, setFilter] = useState<FilterKind>("ALL");
   const [page, setPage] = useState(1);
-  const [calls, setCalls] = useState<CallRecord[]>([]);
+  const [calls, setCalls] = useState<CallHistoryRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [actionError, setActionError] = useState("");
 
   const loadHistory = useCallback(async () => {
     setLoading(true);
@@ -44,6 +125,18 @@ export function CallHistoryView() {
       setLoading(false);
     }
   }, [apiService, filter, page]);
+
+  const startGroupCall = async (call: GroupCallHistoryRecord) => {
+    setActionError("");
+    try {
+      const started = await groupCallManager.start(call.conversationId, call.callType);
+      if (!started) {
+        setActionError(groupCallManager.getSnapshot().error ?? "Could not start group call");
+      }
+    } catch (err) {
+      setActionError(extractApiError(err));
+    }
+  };
 
   useEffect(() => {
     void loadHistory();
@@ -78,6 +171,8 @@ export function CallHistoryView() {
         </div>
       </div>
 
+      {actionError && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{actionError}</p>}
+
       {loading ? (
         <div className="py-10 flex items-center justify-center gap-2 text-sm text-light-text-secondary dark:text-dark-text-secondary">
           <LoaderCircle className="w-5 h-5 animate-spin text-light-primary dark:text-dark-primary" aria-hidden="true" />
@@ -91,6 +186,18 @@ export function CallHistoryView() {
         <div className="divide-y divide-ink-black/10 dark:divide-white/10">
           {calls.map((c) => {
             const isOutgoing = c.callerId === currentUser.id;
+            if (c.isGroup) {
+              const isBusy = callState !== "IDLE" || Boolean(groupCall.call || groupCall.invite);
+              return (
+                <GroupCallHistoryRow
+                  key={c.callId}
+                  call={c}
+                  currentUserId={currentUser.id}
+                  disabled={isBusy}
+                  onStart={(call) => void startGroupCall(call)}
+                />
+              );
+            }
             const other: CallParticipantProfile = isOutgoing
               ? c.receiver ?? { id: c.receiverId, displayName: "Recipient" }
               : c.caller ?? { id: c.callerId, displayName: "Caller" };

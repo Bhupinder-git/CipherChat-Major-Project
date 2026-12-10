@@ -22,7 +22,7 @@ export function AvatarBadge({
   }[size];
 
   return (
-    <div className={`relative inline-flex items-center justify-center shrink-0 ${pulse ? "ring-pulse" : ""}`}>
+    <div className={`relative inline-flex items-center justify-center shrink-0 ${pulse ? "ring-pulse rounded-full" : ""}`}>
       {avatarUrl ? (
         <img
           src={avatarUrl}

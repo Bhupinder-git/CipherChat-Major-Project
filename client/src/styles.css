@@ -20,6 +20,10 @@ body {
   overflow-x: hidden;
 }
 
+.bottom-nav {
+  padding-bottom: max(4px, env(safe-area-inset-bottom));
+}
+
 button,
 input,
 textarea,
@@ -259,9 +263,9 @@ button:disabled {
   .info-panel {
     position: fixed;
     z-index: 30;
-    top: 12px;
+    top: max(12px, env(safe-area-inset-top));
     right: 12px;
-    bottom: 12px;
+    bottom: max(12px, env(safe-area-inset-bottom));
     width: min(300px, calc(100vw - 24px));
     border-radius: 24px;
     border: 1px solid var(--glass-border-strong);
@@ -282,6 +286,8 @@ button:disabled {
     bottom: 0;
     left: 0;
     width: min(310px, 88vw);
+    padding-top: max(16px, env(safe-area-inset-top));
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
     transform: translateX(-105%);
     transition: transform 350ms cubic-bezier(0.22, 1, 0.36, 1);
     box-shadow: var(--window-shadow);

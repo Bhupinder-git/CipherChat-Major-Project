@@ -37,19 +37,22 @@ npm run test:e2e
 3. Use the phone or video buttons in the 1-to-1 chat header to call Bob. For audio, verify mute and server-coordinated hold/resume; for video, verify camera controls, desktop screen sharing, local/remote pinning, and end-call controls. Allow media access and choose a screen or window when prompted. Screen sharing is desktop-browser only; mobile browsers show a fallback message. After the call, confirm a call-activity card appears in the direct chat and its callback starts the matching call type.
 4. Create a group with Bob and Charlie, start a group call, and verify participant tiles, hand raise, quick reactions, and call-only chat. Group calls are limited to four total participants, including the caller; call chat is separate from regular conversation messages.
 5. Toggle Ghost Mode in a 1-to-1 chat, set expiry and view timer, send a secret, and open it once in Bob's session. Confirm refresh keeps it marked as opened and a second retrieval is rejected.
-6. Send group messages, rename the group, and remove a member as the group admin.
-7. Open Settings (`... -> All Settings…`), switch between `Dark`, `Light`, and `System` themes, refresh the page to confirm persistence, and resize to mobile (`390×844`) to verify the responsive drawer and bottom navigation.
+6. Open Contacts to search for and save a person, start a conversation from a saved contact, publish a text/image/video status, and verify it expires after 24 hours and follows the selected visibility setting.
+7. Send group messages, update the group About text, promote or demote a member as an admin, and verify admins can manage members while only the creator can delete the group.
+8. Open Settings (`... -> All Settings…`), edit your bio, choose who can find you and who can see your status, switch between `Dark`, `Light`, and `System` themes, refresh the page to confirm persistence, and resize to mobile (`390×844`) to verify the responsive drawer and bottom navigation.
 
 ## Security notes and known limitations
 
 - Passwords are hashed with `bcryptjs` (cost 12) and sessions use JWTs inside `httpOnly`, `SameSite=Lax` cookies (`Secure` in production) with `tokenVersion` revocation on password changes.
 - Avatar URLs are restricted to `http://` and `https://` protocols to block `javascript:` / `data:` URLs.
 - Conversation membership, group admin privileges, message ownership, and Ghost recipient authorization are enforced server-side.
+- Contact search and saves respect each account's search visibility and block settings; saved contacts are managed server-side and removed when an account is deleted.
+- Personal bios are limited to 300 characters. Personal text/image/video statuses expire after 24 hours, use configurable visibility, and are not associated with groups; uploaded status media is served only to authorized viewers and deleted on replacement, removal, or expiry cleanup.
 - Ghost Mode claims execute as a single atomic `findOneAndUpdate` conditional update (`status: "available"`, `expiresAt > now`, matching `recipientId`), and `consume` unsets the payload.
 - Ghost Mode is not end-to-end encryption and cannot prevent screenshots, screen recording, or manual copying in a browser.
 - Direct-call activity cards are derived from persisted call records and scoped to the two participants; they are not user-authored chat messages. Group-call chat is scoped to the call and is not copied into conversation history.
 - Group calls use peer-to-peer mesh and are capped at four total participants. Larger rooms require an SFU and capacity testing.
-- File/media upload attachments are not implemented in this release.
+- Message and status uploads are validated by extension, content signature, and configured size limits; supported status media includes images and MP4/WebM video.
 - Screen sharing requires a supported desktop browser and user permission; mobile browsers receive an explicit unsupported-device message.
 
 See [docs/architecture.md](docs/architecture.md), [docs/api-documentation.md](docs/api-documentation.md), [docs/security-audit.md](docs/security-audit.md), [docs/deployment-guide.md](docs/deployment-guide.md), and the test reports in `docs/`.

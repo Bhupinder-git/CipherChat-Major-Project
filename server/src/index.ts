@@ -7,20 +7,45 @@ import rateLimit from "express-rate-limit";
 import mongoose from "mongoose";
 import { Server } from "socket.io";
 import { z } from "zod";
-import type { AttachmentMeta, CallActivityDto, GhostStatus, MessageDto, MessageKind, ReplyRef } from "@cipherchat/shared";
+import type {
+  AttachmentMeta,
+  CallActivityDto,
+  GhostStatus,
+  MessageDto,
+  MessageKind,
+  ReplyRef,
+  StatusUpdateDto,
+} from "@cipherchat/shared";
 import {
   attachCallSignaling,
   callingEnv,
   CallModel,
   CallService,
+  GroupCallModel,
   GroupCallService,
   createCallRoutes,
 } from "@cipherchat-calling/server/integration";
 import { config } from "./config.js";
-import { AttachmentModel, ConversationModel, MessageModel, ReportModel, SessionModel, UserModel } from "./models.js";
+import {
+  AttachmentModel,
+  ConversationModel,
+  MessageModel,
+  ReportModel,
+  SessionModel,
+  StatusUpdateModel,
+  UserModel,
+} from "./models.js";
 import { publicUser, requireAuth, verifySessionToken, type AuthedRequest } from "./auth.js";
 import { cipherChatCallingAuthAdapter } from "./callingAdapter.js";
-import { copyStoredFile, deleteStoredFile, openUploadStream, parseMultipartFiles, saveValidatedFile } from "./storage.js";
+import { toGroupCallActivity } from "./callActivities.js";
+import {
+  copyStoredFile,
+  deleteStoredFile,
+  openUploadStream,
+  parseMultipartFiles,
+  parseMultipartPayload,
+  saveValidatedFile,
+} from "./storage.js";
 import { fetchGifs, isAllowedGifUrl } from "./gifs.js";
 import { findStickerById, STICKER_PACKS } from "./stickers.js";
 import { generateOpaqueToken } from "./security.js";
@@ -72,6 +97,7 @@ attachCallSignaling({
 // Multi-session presence tracker: userId -> Set<socketId>
 const onlineUsers = new Map<string, Set<string>>();
 const isUserOnline = (userId: string) => (onlineUsers.get(userId)?.size ?? 0) > 0;
+let statusMediaCleanupInterval: NodeJS.Timeout | undefined;
 
 const idSchema = z.string().regex(/^[a-f\d]{24}$/i);
 const safeHttpUrlSchema = z
@@ -81,6 +107,16 @@ const safeHttpUrlSchema = z
   .max(500)
   .refine((val) => /^https?:\/\//i.test(val), "URL must start with http:// or https://");
 
+const cleanupExpiredStatusMedia = async () => {
+  const now = new Date();
+  const expired = await StatusUpdateModel.find({ expiresAt: { $lte: now } })
+    .select("media.storageName")
+    .lean();
+  if (!expired.length) return;
+  await StatusUpdateModel.deleteMany({ _id: { $in: expired.map((status) => status._id) }, expiresAt: { $lte: now } });
+  await Promise.all(expired.map((status) => status.media?.storageName && deleteStoredFile(status.media.storageName)));
+};
+
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const parseObjectId = (value: unknown) => {
   const parsed = idSchema.safeParse(String(value));
@@ -89,6 +125,12 @@ const parseObjectId = (value: unknown) => {
 };
 const isMember = (conversation: any, id: string) =>
   Boolean(conversation?.participants?.some((p: any) => String(p._id ?? p) === id));
+const isGroupAdmin = (conversation: any, id: string) =>
+  conversation?.type === "group" &&
+  (String(conversation.creatorId) === id ||
+    (conversation.adminIds ?? []).some((adminId: any) => String(adminId) === id));
+const getGroupAdminIds = (conversation: any): string[] =>
+  [...new Set([conversation?.creatorId, ...(conversation?.adminIds ?? [])].filter(Boolean).map(String))];
 
 const safeUserWithPresence = (u: any, includeSelf = false) => {
   const hideOnline = !includeSelf && u?.privacy?.onlineStatusVisibility === "nobody";
@@ -303,7 +345,7 @@ const formatConversationSummary = async (c: any, currentUserId: string) => {
     deletedAt: { $exists: false },
   });
 
-  const isAdmin = c.type === "group" && String(c.creatorId) === currentUserId;
+  const isAdmin = isGroupAdmin(c, currentUserId);
   let pendingJoinRequests: any[] | undefined;
   if (isAdmin && Array.isArray(c.pendingJoinRequests) && c.pendingJoinRequests.length > 0) {
     const pendingDocs = await UserModel.find({ _id: { $in: c.pendingJoinRequests } })
@@ -319,6 +361,7 @@ const formatConversationSummary = async (c: any, currentUserId: string) => {
     description: c.description,
     avatar: c.avatar,
     creatorId: c.creatorId ? String(c.creatorId) : undefined,
+    adminIds: c.type === "group" ? getGroupAdminIds(c) : undefined,
     participants,
     participant,
     lastMessage: lastMsg ? safeMessage(lastMsg, undefined, undefined, currentUserId) : undefined,
@@ -355,12 +398,245 @@ app.get("/api/users", requireAuth, async (req: AuthedRequest, res, next) => {
     const users = await UserModel.find({
       _id: { $nin: excluded },
       blockedUsers: { $ne: req.userId },
+      $or: [
+        { "privacy.searchVisibility": { $in: ["everyone", null] } },
+        { "privacy.searchVisibility": "contacts", contacts: req.userId },
+      ],
       ...(q ? { username: new RegExp(escapeRegex(q), "i") } : {}),
     })
       .select("username avatar privacy")
       .limit(20)
       .lean();
     res.json({ users: users.map((u) => safeUserWithPresence(u)) });
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.get("/api/contacts", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = await UserModel.findById(req.userId)
+      .select("contacts")
+      .populate("contacts", "username avatar bio privacy")
+      .lean();
+    const contacts = (user?.contacts ?? []).filter(Boolean).map((contact: any) => safeUserWithPresence(contact));
+    res.json({ contacts });
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.post("/api/contacts/:userId", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const targetUserId = parseObjectId(req.params.userId);
+    if (targetUserId === req.userId) return res.status(400).json({ error: "You cannot add yourself as a contact" });
+    const [target, currentUser] = await Promise.all([
+      UserModel.findById(targetUserId).select("username avatar privacy contacts").lean(),
+      UserModel.findById(req.userId).select("contacts").lean(),
+    ]);
+    if (!target) return res.status(404).json({ error: "User not found" });
+    if (await hasBlockedRelationship(req.userId!, targetUserId)) {
+      return res.status(403).json({ error: "Cannot add contact due to block settings" });
+    }
+
+    const alreadySaved = (currentUser?.contacts ?? []).some((id) => String(id) === targetUserId);
+    const canBeFound =
+      target.privacy?.searchVisibility !== "nobody" &&
+      (target.privacy?.searchVisibility !== "contacts" ||
+        (target.contacts ?? []).some((id) => String(id) === req.userId));
+    if (!alreadySaved && !canBeFound) {
+      return res.status(403).json({ error: "This user only allows contacts to find or save them" });
+    }
+
+    await UserModel.updateOne(
+      { _id: req.userId },
+      { $addToSet: { contacts: new mongoose.Types.ObjectId(targetUserId) } }
+    );
+    res.json({ contact: safeUserWithPresence(target) });
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.delete("/api/contacts/:userId", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const targetUserId = parseObjectId(req.params.userId);
+    await UserModel.updateOne(
+      { _id: req.userId },
+      { $pull: { contacts: new mongoose.Types.ObjectId(targetUserId) } }
+    );
+    res.json({ ok: true, contactId: targetUserId });
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.get("/api/statuses", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    await cleanupExpiredStatusMedia();
+    const viewer = await UserModel.findById(req.userId).select("blockedUsers").lean();
+    const blockedIds = viewer?.blockedUsers?.map(String) ?? [];
+    const visibleContacts = await UserModel.find({
+      _id: { $nin: [req.userId, ...blockedIds] },
+      blockedUsers: { $ne: req.userId },
+      $or: [
+        { "privacy.statusVisibility": "everyone" },
+        { "privacy.statusVisibility": { $in: ["contacts", null] }, contacts: req.userId },
+      ],
+    })
+      .select("_id")
+      .lean();
+    const visibleUserIds = [req.userId!, ...visibleContacts.map((user) => String(user._id))];
+    const docs = await StatusUpdateModel.find({
+      userId: { $in: visibleUserIds },
+      expiresAt: { $gt: new Date() },
+    })
+      .sort({ createdAt: -1 })
+      .populate<{
+        userId: { _id: mongoose.Types.ObjectId; username: string; avatar?: string; bio?: string; privacy?: unknown } | null;
+      }>("userId", "username avatar bio privacy")
+      .lean();
+    const statuses: StatusUpdateDto[] = docs
+      .filter((doc) => doc.userId !== null)
+      .map((doc) => {
+        const author = doc.userId!;
+        return {
+          id: String(doc._id),
+          user: safeUserWithPresence(author),
+          text: doc.text,
+          ...(doc.media
+            ? {
+                media: {
+                  url: `/api/statuses/${doc._id}/media`,
+                  mimeType: doc.media.mimeType,
+                  category: doc.media.category,
+                },
+              }
+            : {}),
+          createdAt: new Date(doc.createdAt).toISOString(),
+          expiresAt: new Date(doc.expiresAt).toISOString(),
+          isMine: String(author._id) === req.userId,
+        };
+      });
+    res.json({ statuses });
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.post("/api/statuses", requireAuth, async (req: AuthedRequest, res, next) => {
+  let newMediaStorageName: string | undefined;
+  try {
+    const payload = await parseMultipartPayload(req, { requireFiles: false });
+    if (payload.files.length > 1) {
+      return res.status(400).json({ error: "A status can include one image or video" });
+    }
+    const { text } = z.object({ text: z.string().trim().max(280).default("") }).parse(payload.fields);
+    if (!text && payload.files.length === 0) {
+      return res.status(400).json({ error: "Add text, an image, or a video to your status" });
+    }
+
+    let media: {
+      storageName: string;
+      originalName: string;
+      mimeType: string;
+      size: number;
+      category: "image" | "video";
+    } | undefined;
+    if (payload.files[0]) {
+      const saved = await saveValidatedFile(payload.files[0].name, payload.files[0].buffer);
+      newMediaStorageName = saved.storageName;
+      if (saved.category !== "image" && saved.category !== "video") {
+        throw Object.assign(new Error("Status media must be an image or video"), { status: 400 });
+      }
+      media = { ...saved, category: saved.category };
+    }
+
+    const user = await UserModel.findById(req.userId).select("username avatar bio privacy").lean();
+    if (!user) throw Object.assign(new Error("Account not found"), { status: 404 });
+    const createdAt = new Date();
+    const expiresAt = new Date(createdAt.getTime() + 24 * 60 * 60 * 1000);
+    const previous = await StatusUpdateModel.findOne({ userId: req.userId }).select("media.storageName").lean();
+    const status = await StatusUpdateModel.findOneAndUpdate(
+      { userId: req.userId },
+      {
+        $set: { text, createdAt, expiresAt, ...(media ? { media } : {}) },
+        ...(!media ? { $unset: { media: 1 } } : {}),
+      },
+      { new: true, upsert: true, runValidators: true }
+    );
+    newMediaStorageName = undefined;
+    if (previous?.media?.storageName && previous.media.storageName !== media?.storageName) {
+      await deleteStoredFile(previous.media.storageName);
+    }
+
+    res.json({
+      status: {
+        id: String(status._id),
+        user: safeUserWithPresence(user),
+        text: status.text,
+        ...(status.media
+          ? {
+              media: {
+                url: `/api/statuses/${status._id}/media`,
+                mimeType: status.media.mimeType,
+                category: status.media.category,
+              },
+            }
+          : {}),
+        createdAt: status.createdAt.toISOString(),
+        expiresAt: status.expiresAt.toISOString(),
+        isMine: true,
+      } satisfies StatusUpdateDto,
+    });
+  } catch (e) {
+    if (newMediaStorageName) await deleteStoredFile(newMediaStorageName);
+    next(e);
+  }
+});
+
+app.get("/api/statuses/:statusId/media", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const statusId = parseObjectId(req.params.statusId);
+    const status = await StatusUpdateModel.findOne({
+      _id: statusId,
+      expiresAt: { $gt: new Date() },
+    }).lean();
+    if (!status?.media) return res.status(404).json({ error: "Status media not found" });
+
+    const ownerId = String(status.userId);
+    const viewerId = req.userId!;
+    if (ownerId !== viewerId) {
+      const owner = await UserModel.findById(ownerId).select("privacy.statusVisibility contacts").lean();
+      const canView =
+        owner !== null &&
+        (owner.privacy?.statusVisibility === "everyone" ||
+          ((owner.privacy?.statusVisibility === "contacts" || !owner.privacy?.statusVisibility) &&
+            owner.contacts?.some((contactId) => String(contactId) === viewerId)));
+      if (!canView || (await hasBlockedRelationship(ownerId, viewerId))) {
+        return res.status(404).json({ error: "Status media not found" });
+      }
+    }
+
+    res.setHeader("Content-Type", status.media.mimeType);
+    res.setHeader("Content-Disposition", "inline");
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    const stream = openUploadStream(status.media.storageName);
+    stream.on("error", () => {
+      if (!res.headersSent) res.status(404).json({ error: "Status media file missing" });
+    });
+    stream.pipe(res);
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.delete("/api/statuses", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const status = await StatusUpdateModel.findOneAndDelete({ userId: req.userId }).lean();
+    if (status?.media?.storageName) await deleteStoredFile(status.media.storageName);
+    res.json({ ok: true });
   } catch (e) {
     next(e);
   }
@@ -442,7 +718,7 @@ app.get("/api/messages/search", requireAuth, async (req: AuthedRequest, res, nex
 app.get("/api/conversations", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const rows = await ConversationModel.find({ participants: req.userId })
-      .populate("participants", "username avatar privacy")
+      .populate("participants", "username avatar bio privacy")
       .populate("lastMessage")
       .sort({ updatedAt: -1 });
     const summaries = (await Promise.all(rows.map((c) => formatConversationSummary(c, req.userId!)))).filter(
@@ -485,7 +761,7 @@ app.post("/api/conversations/direct", requireAuth, async (req: AuthedRequest, re
       { $setOnInsert: { participants: [req.userId, userId], participantKey: key } },
       { upsert: true, new: true }
     )
-      .populate("participants", "username avatar privacy")
+      .populate("participants", "username avatar bio privacy")
       .populate("lastMessage");
 
     const summary = await formatConversationSummary(c, req.userId!);
@@ -502,8 +778,22 @@ app.get("/api/conversations/:id/call-activities", requireAuth, async (req: Authe
     if (!conversation || !isMember(conversation, req.userId!)) {
       return res.status(403).json({ error: "Not a conversation member" });
     }
+
+    if (conversation.type === "group") {
+      const calls = await GroupCallModel.find({
+        conversationId,
+        status: "ENDED",
+      })
+        .select("callId callerId callType participantIds participants createdAt endedAt")
+        .sort({ createdAt: 1 })
+        .lean();
+
+      const activities = calls.map((call) => toGroupCallActivity(call, req.userId!));
+
+      return res.json({ activities });
+    }
     if (conversation.type !== "direct" || conversation.participants.length !== 2) {
-      return res.status(400).json({ error: "Call activity is only available in direct conversations" });
+      return res.status(400).json({ error: "Invalid direct conversation" });
     }
 
     const participantIds = conversation.participants.map((participant) => String(participant));
@@ -546,7 +836,7 @@ app.get("/api/conversations/:id/call-activities", requireAuth, async (req: Authe
 
 const validateGroupMemberPermissions = async (requesterId: string, candidateIds: string[]) => {
   const candidates = await UserModel.find({ _id: { $in: candidateIds } })
-    .select("blockedUsers privacy")
+    .select("blockedUsers privacy contacts")
     .lean();
   if (candidates.length !== candidateIds.length) {
     throw Object.assign(new Error("One or more group members do not exist"), { status: 400 });
@@ -565,7 +855,8 @@ const validateGroupMemberPermissions = async (requesterId: string, candidateIds:
         type: "direct",
         participants: { $all: [requesterId, cid] },
       });
-      if (!hasDm) {
+      const isSavedContact = (cand.contacts ?? []).some((contactId) => String(contactId) === requesterId);
+      if (!hasDm && !isSavedContact) {
         throw Object.assign(new Error("A selected user restricts group invites to existing contacts"), { status: 403 });
       }
     }
@@ -601,7 +892,7 @@ app.post("/api/conversations/group", requireAuth, async (req: AuthedRequest, res
       participants: memberIds,
       participantKey: `group:${new mongoose.Types.ObjectId().toString()}`,
     });
-    const populated = await ConversationModel.findById(c._id).populate("participants", "username avatar privacy");
+    const populated = await ConversationModel.findById(c._id).populate("participants", "username avatar bio privacy");
     const payload = await formatConversationSummary(populated, req.userId!);
     emitToConversation(c, "conversation:created", { conversationId: String(c._id) });
     res.status(201).json({ conversation: payload });
@@ -634,8 +925,8 @@ app.patch("/api/conversations/:id/group", requireAuth, async (req: AuthedRequest
     const c = await ConversationModel.findById(conversationId);
     if (!c || !isMember(c, req.userId!)) return res.status(403).json({ error: "Not a conversation member" });
     if (c.type !== "group") return res.status(400).json({ error: "Not a group conversation" });
-    if (String(c.creatorId) !== req.userId) {
-      return res.status(403).json({ error: "Only the group admin can update group settings" });
+    if (!isGroupAdmin(c, req.userId!)) {
+      return res.status(403).json({ error: "Only a group admin can update group settings" });
     }
 
     if (data.name !== undefined) c.name = data.name;
@@ -647,7 +938,42 @@ app.patch("/api/conversations/:id/group", requireAuth, async (req: AuthedRequest
     await c.save();
 
     const populated = await ConversationModel.findById(c._id)
-      .populate("participants", "username avatar privacy")
+      .populate("participants", "username avatar bio privacy")
+      .populate("lastMessage");
+    const summary = await formatConversationSummary(populated, req.userId!);
+    emitToConversation(c, "conversation:updated", { conversationId: String(c._id) });
+    res.json({ conversation: summary });
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.put("/api/conversations/:id/admins/:userId", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const conversationId = parseObjectId(req.params.id);
+    const targetUserId = parseObjectId(req.params.userId);
+    const { isAdmin } = z.object({ isAdmin: z.boolean() }).parse(req.body);
+
+    const c = await ConversationModel.findById(conversationId);
+    if (!c || !isMember(c, req.userId!)) return res.status(403).json({ error: "Not a conversation member" });
+    if (c.type !== "group") return res.status(400).json({ error: "Not a group conversation" });
+    if (!isGroupAdmin(c, req.userId!)) {
+      return res.status(403).json({ error: "Only a group admin can manage admins" });
+    }
+    if (!isMember(c, targetUserId)) return res.status(404).json({ error: "User is not a group member" });
+    if (!isAdmin && targetUserId === String(c.creatorId)) {
+      return res.status(400).json({ error: "The group creator must remain an admin" });
+    }
+
+    const adminIds = (c.adminIds ?? []).filter((id) => String(id) !== targetUserId);
+    if (isAdmin && targetUserId !== String(c.creatorId)) {
+      adminIds.push(new mongoose.Types.ObjectId(targetUserId));
+    }
+    c.adminIds = adminIds;
+    await c.save();
+
+    const populated = await ConversationModel.findById(c._id)
+      .populate("participants", "username avatar bio privacy")
       .populate("lastMessage");
     const summary = await formatConversationSummary(populated, req.userId!);
     emitToConversation(c, "conversation:updated", { conversationId: String(c._id) });
@@ -665,8 +991,8 @@ app.post("/api/conversations/:id/invite", requireAuth, async (req: AuthedRequest
     const c = await ConversationModel.findById(conversationId);
     if (!c || !isMember(c, req.userId!)) return res.status(403).json({ error: "Not a conversation member" });
     if (c.type !== "group") return res.status(400).json({ error: "Invites are only available for groups" });
-    if (String(c.creatorId) !== req.userId) {
-      return res.status(403).json({ error: "Only the group admin can generate invite links" });
+    if (!isGroupAdmin(c, req.userId!)) {
+      return res.status(403).json({ error: "Only a group admin can generate invite links" });
     }
 
     c.inviteCode = generateOpaqueToken(12);
@@ -686,8 +1012,8 @@ app.delete("/api/conversations/:id/invite", requireAuth, async (req: AuthedReque
     const c = await ConversationModel.findById(conversationId);
     if (!c || !isMember(c, req.userId!)) return res.status(403).json({ error: "Not a conversation member" });
     if (c.type !== "group") return res.status(400).json({ error: "Not a group conversation" });
-    if (String(c.creatorId) !== req.userId) {
-      return res.status(403).json({ error: "Only the group admin can revoke invite links" });
+    if (!isGroupAdmin(c, req.userId!)) {
+      return res.status(403).json({ error: "Only a group admin can revoke invite links" });
     }
 
     c.inviteCode = undefined;
@@ -709,7 +1035,7 @@ app.post("/api/conversations/join/:inviteCode", requireAuth, async (req: AuthedR
     }
     if (isMember(c, req.userId!)) {
       const populated = await ConversationModel.findById(c._id)
-        .populate("participants", "username avatar privacy")
+        .populate("participants", "username avatar bio privacy")
         .populate("lastMessage");
       return res.json({ joined: true, conversation: await formatConversationSummary(populated, req.userId!) });
     }
@@ -717,19 +1043,23 @@ app.post("/api/conversations/join/:inviteCode", requireAuth, async (req: AuthedR
       return res.status(400).json({ error: "Group has reached maximum capacity" });
     }
 
+    await validateGroupMemberPermissions(String(c.creatorId), [req.userId!]);
+
     if (c.inviteJoinApproval) {
       await ConversationModel.updateOne(
         { _id: c._id },
         { $addToSet: { pendingJoinRequests: new mongoose.Types.ObjectId(req.userId!) } }
       );
-      io.to(`user:${String(c.creatorId)}`).emit("conversation:updated", { conversationId: String(c._id) });
+      for (const adminId of getGroupAdminIds(c)) {
+        io.to(`user:${adminId}`).emit("conversation:updated", { conversationId: String(c._id) });
+      }
       return res.json({ joined: false, pendingApproval: true, conversationId: String(c._id) });
     }
 
     c.participants.push(new mongoose.Types.ObjectId(req.userId!));
     await c.save();
     const populated = await ConversationModel.findById(c._id)
-      .populate("participants", "username avatar privacy")
+      .populate("participants", "username avatar bio privacy")
       .populate("lastMessage");
     emitToConversation(c, "conversation:updated", { conversationId: String(c._id) });
     res.json({ joined: true, conversation: await formatConversationSummary(populated, req.userId!) });
@@ -745,14 +1075,17 @@ app.post("/api/conversations/:id/requests/:userId", requireAuth, async (req: Aut
     const { approve } = z.object({ approve: z.boolean() }).parse(req.body);
 
     const c = await ConversationModel.findById(conversationId);
-    if (!c || c.type !== "group" || String(c.creatorId) !== req.userId) {
-      return res.status(403).json({ error: "Only the group admin can review join requests" });
+    if (!c || c.type !== "group" || !isGroupAdmin(c, req.userId!)) {
+      return res.status(403).json({ error: "Only a group admin can review join requests" });
     }
 
-    c.pendingJoinRequests = c.pendingJoinRequests.filter((id) => String(id) !== targetUserId);
+    const hasPendingRequest = c.pendingJoinRequests.some((id) => String(id) === targetUserId);
     if (approve && !isMember(c, targetUserId)) {
+      if (!hasPendingRequest) return res.status(404).json({ error: "Join request not found" });
+      await validateGroupMemberPermissions(req.userId!, [targetUserId]);
       c.participants.push(new mongoose.Types.ObjectId(targetUserId));
     }
+    c.pendingJoinRequests = c.pendingJoinRequests.filter((id) => String(id) !== targetUserId);
     await c.save();
     emitToConversation(c, "conversation:updated", { conversationId });
     if (approve) io.to(`user:${targetUserId}`).emit("conversation:created", { conversationId });
@@ -773,8 +1106,8 @@ app.post("/api/conversations/:id/participants", requireAuth, async (req: AuthedR
     const c = await ConversationModel.findById(conversationId);
     if (!c || !isMember(c, req.userId!)) return res.status(403).json({ error: "Not a conversation member" });
     if (c.type !== "group") return res.status(400).json({ error: "Cannot add participants to a direct chat" });
-    if (String(c.creatorId) !== req.userId) {
-      return res.status(403).json({ error: "Only the group admin can add participants" });
+    if (!isGroupAdmin(c, req.userId!)) {
+      return res.status(403).json({ error: "Only a group admin can add participants" });
     }
 
     const existing = new Set(c.participants.map((p) => String(p)));
@@ -790,7 +1123,7 @@ app.post("/api/conversations/:id/participants", requireAuth, async (req: AuthedR
     await c.save();
 
     const populated = await ConversationModel.findById(c._id)
-      .populate("participants", "username avatar privacy")
+      .populate("participants", "username avatar bio privacy")
       .populate("lastMessage");
     const summary = await formatConversationSummary(populated, req.userId!);
     emitToConversation(c, "conversation:updated", { conversationId: String(c._id) });
@@ -811,14 +1144,15 @@ app.delete("/api/conversations/:id/participants/:userId", requireAuth, async (re
     if (!isMember(c, targetUserId)) return res.status(404).json({ error: "User is not a group member" });
 
     const isSelfLeave = targetUserId === req.userId;
-    const isAdmin = String(c.creatorId) === req.userId;
+    const isAdmin = isGroupAdmin(c, req.userId!);
     if (!isSelfLeave && !isAdmin) {
-      return res.status(403).json({ error: "Only the group admin can remove members" });
+      return res.status(403).json({ error: "Only a group admin can remove members" });
     }
     if (!isSelfLeave && targetUserId === String(c.creatorId)) {
       return res.status(400).json({ error: "Cannot remove the group creator" });
     }
 
+    const previousAdmins = (c.adminIds ?? []).filter((id) => String(id) !== targetUserId);
     c.participants = c.participants.filter((p) => String(p) !== targetUserId);
     io.in(`user:${targetUserId}`).socketsLeave(`conversation:${conversationId}`);
     io.to(`user:${targetUserId}`).emit("conversation:removed", { conversationId });
@@ -832,12 +1166,19 @@ app.delete("/api/conversations/:id/participants/:userId", requireAuth, async (re
       return res.json({ deleted: true, conversationId });
     }
 
-    if (String(c.creatorId) === targetUserId) c.creatorId = c.participants[0];
+    if (String(c.creatorId) === targetUserId) {
+      const remainingIds = c.participants.map(String);
+      const nextCreatorId = previousAdmins.map(String).find((id) => remainingIds.includes(id)) ?? remainingIds[0];
+      c.creatorId = new mongoose.Types.ObjectId(nextCreatorId);
+      c.adminIds = previousAdmins.filter((id) => String(id) !== nextCreatorId);
+    } else {
+      c.adminIds = previousAdmins;
+    }
     await c.save();
 
     emitToConversation(c, "conversation:updated", { conversationId });
     const populated = await ConversationModel.findById(c._id)
-      .populate("participants", "username avatar privacy")
+      .populate("participants", "username avatar bio privacy")
       .populate("lastMessage");
     const summary = isSelfLeave ? null : await formatConversationSummary(populated, req.userId!);
     res.json({ ok: true, conversation: summary });
@@ -855,7 +1196,7 @@ app.delete("/api/conversations/:id", requireAuth, async (req: AuthedRequest, res
       return res.status(400).json({ error: "Direct conversations cannot be deleted globally; use clear or archive" });
     }
     if (String(c.creatorId) !== req.userId) {
-      return res.status(403).json({ error: "Only the group admin can delete this group" });
+      return res.status(403).json({ error: "Only the group creator can delete this group" });
     }
 
     const participants = [...c.participants];
@@ -933,8 +1274,8 @@ app.post("/api/conversations/:id/pins/:messageId", requireAuth, async (req: Auth
     const messageId = parseObjectId(req.params.messageId);
     const c = await ConversationModel.findById(conversationId);
     if (!c || !isMember(c, req.userId!)) return res.status(403).json({ error: "Not a conversation member" });
-    if (c.type === "group" && String(c.creatorId) !== req.userId) {
-      return res.status(403).json({ error: "Only the group admin can pin messages" });
+    if (c.type === "group" && !isGroupAdmin(c, req.userId!)) {
+      return res.status(403).json({ error: "Only a group admin can pin messages" });
     }
     const msg = await MessageModel.findOne({ _id: messageId, conversationId: c._id, deletedAt: { $exists: false } }).lean();
     if (!msg) return res.status(404).json({ error: "Message not found" });
@@ -956,8 +1297,8 @@ app.delete("/api/conversations/:id/pins/:messageId", requireAuth, async (req: Au
     const messageId = parseObjectId(req.params.messageId);
     const c = await ConversationModel.findById(conversationId);
     if (!c || !isMember(c, req.userId!)) return res.status(403).json({ error: "Not a conversation member" });
-    if (c.type === "group" && String(c.creatorId) !== req.userId) {
-      return res.status(403).json({ error: "Only the group admin can unpin messages" });
+    if (c.type === "group" && !isGroupAdmin(c, req.userId!)) {
+      return res.status(403).json({ error: "Only a group admin can unpin messages" });
     }
     await ConversationModel.updateOne(
       { _id: c._id },
@@ -2004,6 +2345,18 @@ export { app, httpServer };
 const start = async () => {
   await mongoose.connect(config.MONGODB_URI);
   await MessageModel.collection.dropIndex("senderId_1_requestId_1").catch(() => undefined);
+  try {
+    await StatusUpdateModel.collection.dropIndex("expiresAt_1");
+  } catch (error) {
+    if (
+      typeof error !== "object" ||
+      error === null ||
+      !("code" in error) ||
+      (error.code !== 26 && error.code !== 27)
+    ) {
+      throw error;
+    }
+  }
   await Promise.all([
     UserModel.createIndexes(),
     SessionModel.createIndexes(),
@@ -2011,13 +2364,20 @@ const start = async () => {
     ConversationModel.createIndexes(),
     AttachmentModel.createIndexes(),
     MessageModel.createIndexes(),
+    StatusUpdateModel.createIndexes(),
     CallModel.createIndexes(),
   ]);
+  await cleanupExpiredStatusMedia();
+  statusMediaCleanupInterval = setInterval(() => {
+    void cleanupExpiredStatusMedia().catch((error) => console.error("Expired status media cleanup failed", error));
+  }, 60_000);
+  statusMediaCleanupInterval.unref();
   return httpServer.listen(config.PORT, () => console.log(`CipherChat API listening on ${config.PORT}`));
 };
 
 const shutdown = async (signal: string) => {
   console.log(`Received ${signal}; shutting down`);
+  if (statusMediaCleanupInterval) clearInterval(statusMediaCleanupInterval);
   await new Promise<void>((resolve) => io.close(() => resolve()));
   await mongoose.connection.close();
   httpServer.close(() => process.exit(0));
